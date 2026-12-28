@@ -1,0 +1,931 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>地牢幸存者 · Roguelite</title>
+<style>
+  :root{
+    --bg:#060a14;
+    --text:#e2e8f0;
+    --muted:#8794ad;
+    --line:rgba(148,163,184,.16);
+    --accent:#38bdf8;
+  }
+  *{box-sizing:border-box}
+  html,body{height:100%}
+  body{
+    margin:0;min-height:100%;
+    display:flex;align-items:center;justify-content:center;
+    padding:16px;
+    background:radial-gradient(1200px 700px at 50% -10%, #152340 0%, var(--bg) 62%);
+    color:var(--text);
+    font-family:system-ui,-apple-system,"Segoe UI","Microsoft YaHei",sans-serif;
+    -webkit-tap-highlight-color:transparent;
+  }
+  .app{width:min(1000px,100%);display:flex;flex-direction:column;gap:10px}
+  header{display:flex;align-items:baseline;justify-content:space-between;gap:10px;flex-wrap:wrap}
+  .title{font-size:18px;font-weight:700;letter-spacing:.5px}
+  .title span{color:var(--accent)}
+  .hint{font-size:12px;color:var(--muted)}
+  .stage{
+    position:relative;width:100%;aspect-ratio:960/600;border-radius:18px;overflow:hidden;
+    border:1px solid rgba(148,163,184,.2);
+    box-shadow:0 24px 60px rgba(0,0,0,.55);
+    background:#0b1220;
+  }
+  canvas{display:block;width:100%;height:100%;touch-action:none}
+  .hud{position:absolute;inset:0;pointer-events:none;padding:14px;display:flex;flex-direction:column;justify-content:space-between}
+  .hud-top{display:flex;justify-content:space-between;align-items:flex-start;gap:10px}
+  .hp-box{display:flex;flex-direction:column;gap:4px;width:min(240px,44%)}
+  .bar{height:12px;border-radius:999px;background:rgba(2,6,18,.6);border:1px solid rgba(148,163,184,.26);overflow:hidden}
+  .bar>i{display:block;height:100%;width:100%;border-radius:999px;transition:width .1s linear}
+  .bar.hp>i{background:linear-gradient(90deg,#fb7185,#f43f5e)}
+  .bar.xp>i{background:linear-gradient(90deg,#38bdf8,#818cf8);width:0}
+  .hp-text{font-size:12px;color:#cbd5e1;font-variant-numeric:tabular-nums;text-shadow:0 1px 4px rgba(0,0,0,.6)}
+  .pills{display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end}
+  .pill{
+    padding:5px 10px;border-radius:999px;font-size:12px;color:#9fb0c8;white-space:nowrap;
+    background:rgba(6,12,26,.62);border:1px solid var(--line);
+  }
+  .pill b{color:#e2e8f0;margin-left:4px;font-weight:600;font-variant-numeric:tabular-nums}
+  .hud-bottom{width:100%}
+  .toast{
+    position:absolute;left:50%;top:58px;transform:translate(-50%,-8px);
+    padding:8px 18px;border-radius:999px;font-size:14px;font-weight:600;letter-spacing:.5px;
+    color:#fecdd3;background:rgba(80,10,24,.78);border:1px solid rgba(244,63,94,.5);
+    opacity:0;pointer-events:none;transition:opacity .25s ease,transform .25s ease;
+  }
+  .toast.show{opacity:1;transform:translate(-50%,0)}
+  .overlay{
+    position:absolute;inset:0;display:flex;overflow-y:auto;padding:20px;
+    background:rgba(4,8,18,.8);backdrop-filter:blur(6px);
+    transition:opacity .18s ease;
+  }
+  .overlay.hidden{opacity:0;pointer-events:none}
+  .panel{margin:auto;max-width:540px;text-align:center;display:flex;flex-direction:column;align-items:center;gap:12px}
+  .panel.wide{max-width:800px;width:100%}
+  .panel h1{margin:0;font-size:30px;letter-spacing:1px}
+  .panel h2{margin:0;font-size:20px}
+  .panel p{margin:0;color:#94a3b8;font-size:14px;line-height:1.85}
+  .kicker{font-size:12px;letter-spacing:2px;color:var(--accent)}
+  .btn{
+    appearance:none;border:none;cursor:pointer;margin-top:4px;
+    padding:12px 30px;border-radius:999px;font-size:15px;font-weight:600;font-family:inherit;
+    color:#04121f;background:linear-gradient(180deg,#7dd3fc,#38bdf8);
+    box-shadow:0 8px 24px rgba(56,189,248,.3);
+    transition:transform .12s ease,filter .12s ease;
+  }
+  .btn:hover{filter:brightness(1.07)}
+  .btn:active{transform:translateY(1px) scale(.98)}
+  .btn.ghost{background:rgba(148,163,184,.14);color:#e2e8f0;box-shadow:none;border:1px solid rgba(148,163,184,.3)}
+  .btn-row{display:flex;gap:10px;flex-wrap:wrap;justify-content:center}
+  .best{font-size:12px;color:#64748b}
+  .stats{display:flex;gap:10px;justify-content:center;flex-wrap:wrap}
+  .stats>div{
+    background:rgba(148,163,184,.1);border:1px solid rgba(148,163,184,.18);
+    border-radius:12px;padding:10px 18px;display:flex;flex-direction:column;gap:3px;min-width:86px;
+  }
+  .stats span{font-size:11px;color:#8794ad}
+  .stats b{font-size:18px;font-variant-numeric:tabular-nums}
+  .cards{display:flex;gap:12px;width:100%}
+  .card{
+    flex:1;min-width:0;position:relative;display:flex;flex-direction:column;align-items:flex-start;gap:8px;
+    padding:16px 14px 14px;border-radius:14px;text-align:left;cursor:pointer;font-family:inherit;
+    color:#e2e8f0;background:rgba(15,23,42,.92);border:1px solid rgba(148,163,184,.22);
+    transition:transform .12s ease,border-color .12s ease,background .12s ease;
+  }
+  .card:hover{transform:translateY(-4px);background:rgba(23,34,60,.96)}
+  .card[data-tag="攻击"]:hover{border-color:#fb7185}
+  .card[data-tag="生存"]:hover{border-color:#34d399}
+  .card[data-tag="机动"]:hover{border-color:#38bdf8}
+  .card[data-tag="成长"]:hover{border-color:#a78bfa}
+  .card .tag{font-size:11px;padding:2px 8px;border-radius:999px;border:1px solid currentColor}
+  .card[data-tag="攻击"] .tag{color:#fda4af}
+  .card[data-tag="生存"] .tag{color:#6ee7b7}
+  .card[data-tag="机动"] .tag{color:#7dd3fc}
+  .card[data-tag="成长"] .tag{color:#c4b5fd}
+  .card .cname{font-size:16px;font-weight:600}
+  .card .cdesc{font-size:12.5px;color:#94a3b8;line-height:1.55}
+  .card .ckey{
+    position:absolute;top:12px;right:12px;width:22px;height:22px;border-radius:6px;
+    background:rgba(148,163,184,.16);color:#cbd5e1;font-size:12px;
+    display:flex;align-items:center;justify-content:center;
+  }
+  footer{text-align:center;font-size:12px;color:#5f6f8a}
+  @media (max-width:640px){
+    .cards{flex-direction:column}
+    .card{padding:12px 12px 10px}
+    .panel h1{font-size:24px}
+    .hint{display:none}
+  }
+</style>
+</head>
+<body>
+  <div class="app">
+    <header>
+      <div class="title">地牢<span>幸存者</span></div>
+      <div class="hint">WASD / 方向键 或 按住画面拖动 · P 暂停 · R 重开</div>
+    </header>
+
+    <div class="stage">
+      <canvas id="game"></canvas>
+
+      <div class="hud">
+        <div class="hud-top">
+          <div class="hp-box">
+            <div class="bar hp"><i id="hpFill"></i></div>
+            <span class="hp-text" id="hpText">100/100</span>
+          </div>
+          <div class="pills">
+            <span class="pill">时间<b id="timeText">00:00</b></span>
+            <span class="pill">等级<b id="lvlText">1</b></span>
+            <span class="pill">击杀<b id="killText">0</b></span>
+          </div>
+        </div>
+        <div class="hud-bottom">
+          <div class="bar xp"><i id="xpFill"></i></div>
+        </div>
+      </div>
+
+      <div class="toast" id="toast"></div>
+      <div class="overlay" id="overlay"></div>
+      <div class="overlay hidden" id="cardsOverlay">
+        <div class="panel wide">
+          <div class="kicker">升级</div>
+          <h2>选择一项祝福</h2>
+          <div class="cards" id="cards"></div>
+        </div>
+      </div>
+    </div>
+
+    <footer>单文件网页游戏 · 无任何外部依赖 · 存活 3 分钟即通关</footer>
+  </div>
+
+<script>
+(() => {
+  'use strict';
+
+  // ====== 想改难度 / 手感，先改这里 ======
+  const W = 960, H = 600;      // 逻辑分辨率
+  const RUN_TIME = 180;        // 通关所需存活秒数
+  const BEST_KEY = 'dungeon-survivor-best';
+
+  const canvas = document.getElementById('game');
+  const ctx = canvas.getContext('2d');
+  const hpFill = document.getElementById('hpFill');
+  const hpText = document.getElementById('hpText');
+  const timeText = document.getElementById('timeText');
+  const lvlText = document.getElementById('lvlText');
+  const killText = document.getElementById('killText');
+  const xpFill = document.getElementById('xpFill');
+  const overlay = document.getElementById('overlay');
+  const cardsOverlay = document.getElementById('cardsOverlay');
+  const cards = document.getElementById('cards');
+  const toastEl = document.getElementById('toast');
+
+  // ---------- 画布与静态纹理 ----------
+  (function setupCanvas() {
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    canvas.width = Math.round(W * dpr);
+    canvas.height = Math.round(H * dpr);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  })();
+
+  const floorTile = document.createElement('canvas');
+  floorTile.width = floorTile.height = 64;
+  {
+    const c = floorTile.getContext('2d');
+    c.fillStyle = '#0b1220'; c.fillRect(0, 0, 64, 64);
+    c.fillStyle = '#0d1526'; c.fillRect(0, 0, 32, 32); c.fillRect(32, 32, 32, 32);
+    c.strokeStyle = 'rgba(148,163,184,.05)'; c.lineWidth = 1; c.strokeRect(0.5, 0.5, 63, 63);
+  }
+  const floorPattern = ctx.createPattern(floorTile, 'repeat');
+  const vignette = ctx.createRadialGradient(W / 2, H / 2, H * 0.32, W / 2, H / 2, H * 0.85);
+  vignette.addColorStop(0, 'rgba(0,0,0,0)');
+  vignette.addColorStop(1, 'rgba(2,6,16,.62)');
+
+  // ---------- 基础工具 ----------
+  const rnd = (a, b) => a + Math.random() * (b - a);
+  const fmtTime = (t) => {
+    const s = Math.max(0, Math.floor(t));
+    return String(Math.floor(s / 60)).padStart(2, '0') + ':' + String(s % 60).padStart(2, '0');
+  };
+
+  // ---------- 音效（第一次点击后才会创建，失败就静默） ----------
+  let actx = null;
+  let lastHitSfx = -1;
+  function sfx(kind) {
+    try {
+      if (!actx) actx = new (window.AudioContext || window.webkitAudioContext)();
+      if (actx.state === 'suspended') actx.resume();
+      const t = actx.currentTime;
+      const o = actx.createOscillator(), g = actx.createGain();
+      o.connect(g); g.connect(actx.destination);
+      let f = 440, f2 = 220, dur = 0.08, vol = 0.05, type = 'square';
+      if (kind === 'hit') { f = 220; f2 = 110; dur = 0.06; vol = 0.03; type = 'square'; }
+      else if (kind === 'hurt') { f = 240; f2 = 70; dur = 0.22; vol = 0.07; type = 'sawtooth'; }
+      else if (kind === 'level') { f = 520; f2 = 880; dur = 0.24; vol = 0.06; type = 'triangle'; }
+      else if (kind === 'win') { f = 440; f2 = 1080; dur = 0.5; vol = 0.07; type = 'triangle'; }
+      else if (kind === 'die') { f = 320; f2 = 40; dur = 0.6; vol = 0.08; type = 'sawtooth'; }
+      o.type = type;
+      o.frequency.setValueAtTime(f, t);
+      o.frequency.exponentialRampToValueAtTime(Math.max(30, f2), t + dur);
+      g.gain.setValueAtTime(vol, t);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+      o.start(t); o.stop(t + dur + 0.03);
+    } catch (e) { /* 忽略音频错误 */ }
+  }
+
+  // ---------- 游戏状态 ----------
+  let state = 'start'; // start | playing | levelup | paused | over | win
+  let now = 0;
+  let elapsed = 0, kills = 0, spawnTimer = 0, eliteIdx = 0, nextEnemyId = 1, pendingLevels = 0;
+  let shakeT = 0, shakeMag = 0;
+  let currentPicks = [];
+  let taken = {};
+  let enemies = [], bullets = [], gems = [], parts = [], texts = [];
+
+  const ELITE_AT = [70, 125, 172];
+
+  const ENEMY_BASE = {
+    slime: { r: 13, hp: 22, speed: 54, dmg: 6, xp: 1, color: '#34d399' },
+    bat:   { r: 10, hp: 12, speed: 112, dmg: 4, xp: 1, color: '#a78bfa' },
+    brute: { r: 20, hp: 95, speed: 42, dmg: 12, xp: 3, color: '#fb7185' },
+    elite: { r: 32, hp: 270, speed: 44, dmg: 14, xp: 16, color: '#f43f5e' },
+  };
+
+  function defaultStats() {
+    return {
+      dmg: 12, fireRate: 2.4, projSpeed: 520, projCount: 1, pierce: 0, projR: 4,
+      crit: 0.05, critMul: 2, speed: 175, maxHp: 100, regen: 0, leech: 0, pickup: 95, xpMul: 1,
+    };
+  }
+
+  let S = defaultStats();
+  const P = { x: W / 2, y: H / 2, r: 15, hp: 100, hurtCd: 0, aim: { x: 1, y: 0 }, fireCd: 0, xp: 0, level: 1, xpNext: 4 };
+
+  let best = { time: 0, kills: 0, cleared: false };
+  try { best = Object.assign(best, JSON.parse(localStorage.getItem(BEST_KEY) || '{}')); } catch (e) {}
+
+  const UPGRADES = [
+    { id: 'dmg',    name: '锋利符文', tag: '攻击', max: 8, desc: '所有伤害 +25%', apply() { S.dmg *= 1.25; } },
+    { id: 'rate',   name: '迅捷扳机', tag: '攻击', max: 8, desc: '射击速度 +18%', apply() { S.fireRate *= 1.18; } },
+    { id: 'multi',  name: '分裂弹幕', tag: '攻击', max: 5, desc: '每次多发射 1 枚子弹', apply() { S.projCount += 1; } },
+    { id: 'pierce', name: '穿甲弹',   tag: '攻击', max: 4, desc: '子弹可多穿透 1 个敌人', apply() { S.pierce += 1; } },
+    { id: 'crit',   name: '致命一击', tag: '攻击', max: 5, desc: '暴击率 +10%（暴击 2 倍伤害）', apply() { S.crit += 0.1; } },
+    { id: 'pvel',   name: '弹道强化', tag: '攻击', max: 4, desc: '子弹速度 +25%，体积增大', apply() { S.projSpeed *= 1.25; S.projR += 0.9; } },
+    { id: 'speed',  name: '轻灵之靴', tag: '机动', max: 5, desc: '移动速度 +15%', apply() { S.speed *= 1.15; } },
+    { id: 'pickup', name: '磁力徽章', tag: '机动', max: 4, desc: '经验拾取范围 +50%', apply() { S.pickup *= 1.5; } },
+    { id: 'maxhp',  name: '生命宝石', tag: '生存', max: 6, desc: '生命上限 +30 并回复 30', apply() { S.maxHp += 30; P.hp = Math.min(S.maxHp, P.hp + 30); } },
+    { id: 'regen',  name: '再生护符', tag: '生存', max: 5, desc: '每秒回复 0.8 点生命', apply() { S.regen += 0.8; } },
+    { id: 'leech',  name: '吸血獠牙', tag: '生存', max: 2, desc: '每次击杀回复 1 点生命', apply() { S.leech += 1; } },
+    { id: 'xp',     name: '学者之书', tag: '成长', max: 4, desc: '获得经验 +20%', apply() { S.xpMul *= 1.2; } },
+  ];
+
+  // ---------- 输入 ----------
+  const keys = new Set();
+  const pointer = { active: false, x: 0, y: 0 };
+
+  function worldPos(e) {
+    const r = canvas.getBoundingClientRect();
+    return { x: (e.clientX - r.left) * W / r.width, y: (e.clientY - r.top) * H / r.height };
+  }
+  canvas.addEventListener('pointerdown', (e) => {
+    if (state !== 'playing') return;
+    try { canvas.setPointerCapture(e.pointerId); } catch (err) {}
+    const p = worldPos(e);
+    pointer.active = true; pointer.x = p.x; pointer.y = p.y;
+  });
+  canvas.addEventListener('pointermove', (e) => {
+    if (state !== 'playing' || !pointer.active) return;
+    const p = worldPos(e);
+    pointer.x = p.x; pointer.y = p.y;
+  });
+  const endPointer = () => { pointer.active = false; };
+  canvas.addEventListener('pointerup', endPointer);
+  canvas.addEventListener('pointercancel', endPointer);
+
+  window.addEventListener('keydown', (e) => {
+    const c = e.code;
+    if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space'].includes(c)) e.preventDefault();
+
+    if (state === 'levelup') {
+      if (c === 'Digit1' || c === 'Numpad1') chooseUpgrade(0);
+      else if (c === 'Digit2' || c === 'Numpad2') chooseUpgrade(1);
+      else if (c === 'Digit3' || c === 'Numpad3') chooseUpgrade(2);
+      return;
+    }
+    if (c === 'KeyP' || c === 'Escape' || c === 'Space') {
+      if (state === 'playing') { pause(); return; }
+      if (state === 'paused') { resume(); return; }
+      if (state === 'start' || state === 'over' || state === 'win') { startRun(); return; }
+    }
+    if (c === 'Enter' && (state === 'start' || state === 'over' || state === 'win')) { startRun(); return; }
+    if (c === 'KeyR' && (state === 'paused' || state === 'over' || state === 'win')) { startRun(); return; }
+    keys.add(c);
+  });
+  window.addEventListener('keyup', (e) => { keys.delete(e.code); });
+  window.addEventListener('blur', () => { keys.clear(); pointer.active = false; });
+
+  overlay.addEventListener('click', (e) => {
+    const b = e.target.closest('button[data-act]');
+    if (!b) return;
+    const act = b.dataset.act;
+    if (act === 'start' || act === 'restart') startRun();
+    else if (act === 'resume') resume();
+  });
+
+  // ---------- 流程控制 ----------
+  function resetRun() {
+    S = defaultStats();
+    P.x = W / 2; P.y = H / 2; P.hp = S.maxHp; P.hurtCd = 0; P.aim = { x: 1, y: 0 }; P.fireCd = 0;
+    P.xp = 0; P.level = 1; P.xpNext = 4;
+    elapsed = 0; kills = 0; spawnTimer = 0.4; eliteIdx = 0; nextEnemyId = 1; pendingLevels = 0;
+    enemies = []; bullets = []; gems = []; parts = []; texts = []; taken = {};
+    shakeT = 0; shakeMag = 0; currentPicks = [];
+    keys.clear(); pointer.active = false;
+    refreshHud();
+  }
+
+  function startRun() {
+    resetRun();
+    hideOverlay();
+    cardsOverlay.classList.add('hidden');
+    state = 'playing';
+  }
+
+  function pause() {
+    if (state !== 'playing') return;
+    state = 'paused';
+    pointer.active = false; keys.clear();
+    overlay.innerHTML = `
+      <div class="panel">
+        <div class="kicker">暂停</div>
+        <h1>已暂停</h1>
+        <p>按 P / Esc / 空格 继续</p>
+        <div class="btn-row">
+          <button class="btn" data-act="resume">继续</button>
+          <button class="btn ghost" data-act="restart">重新开始</button>
+        </div>
+      </div>`;
+    overlay.classList.remove('hidden');
+  }
+
+  function resume() {
+    if (state !== 'paused') return;
+    hideOverlay();
+    state = 'playing';
+  }
+
+  function saveBest() {
+    if (state === 'win') best.cleared = true;
+    if (elapsed > best.time) best.time = elapsed;
+    if (kills > best.kills) best.kills = kills;
+    try { localStorage.setItem(BEST_KEY, JSON.stringify(best)); } catch (e) {}
+  }
+
+  function statsHtml() {
+    return `<div class="stats">
+      <div><span>存活时间</span><b>${fmtTime(elapsed)}</b></div>
+      <div><span>击杀</span><b>${kills}</b></div>
+      <div><span>等级</span><b>Lv.${P.level}</b></div>
+    </div>`;
+  }
+
+  function gameOver() {
+    state = 'over';
+    sfx('die');
+    burst(P.x, P.y, '#38bdf8', 28, 260, 3, 0.6);
+    saveBest();
+    overlay.innerHTML = `
+      <div class="panel">
+        <div class="kicker">挑战失败</div>
+        <h1>你倒下了</h1>
+        ${statsHtml()}
+        <div class="btn-row"><button class="btn" data-act="restart">再来一局</button></div>
+        <div class="best">最佳纪录：存活 ${fmtTime(best.time)} · 击杀 ${best.kills}</div>
+      </div>`;
+    overlay.classList.remove('hidden');
+  }
+
+  function win() {
+    state = 'win';
+    sfx('win');
+    saveBest();
+    overlay.innerHTML = `
+      <div class="panel">
+        <div class="kicker">通关</div>
+        <h1>你活下来了！</h1>
+        <p>撑过了完整的 3 分钟，地牢暂时安静了。</p>
+        ${statsHtml()}
+        <div class="btn-row"><button class="btn" data-act="restart">再来一局</button></div>
+        <div class="best">最佳纪录：存活 ${fmtTime(best.time)} · 击杀 ${best.kills}</div>
+      </div>`;
+    overlay.classList.remove('hidden');
+  }
+
+  function showStart() {
+    overlay.innerHTML = `
+      <div class="panel">
+        <div class="kicker">单文件 · 肉鸽生存</div>
+        <h1>地牢幸存者</h1>
+        <p>WASD / 方向键移动，也可以按住画面拖动<br>自动攻击最近的敌人 · 拾取经验升级 · 选择祝福<br><b style="color:#e2e8f0">存活 3 分钟</b> 即通关，倒下就重来</p>
+        <div class="btn-row"><button class="btn" data-act="start">开始冒险</button></div>
+        <div class="best">${best.time > 0
+          ? `最佳纪录：存活 ${fmtTime(best.time)} · 击杀 ${best.kills}${best.cleared ? ' · 已通关' : ''}`
+          : '还没有纪录，第一局就是你的'}</div>
+      </div>`;
+    overlay.classList.remove('hidden');
+  }
+
+  function hideOverlay() { overlay.classList.add('hidden'); }
+
+  let toastTimer = 0;
+  function toast(msg) {
+    toastEl.textContent = msg;
+    toastEl.classList.add('show');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => toastEl.classList.remove('show'), 2000);
+  }
+
+  // ---------- 升级选择 ----------
+  function openLevelUp() {
+    const pool = UPGRADES.filter(u => (taken[u.id] || 0) < u.max);
+    const picks = [];
+    // 每次至少保证一张「攻击」类祝福，避免运气差时一直没输出
+    const attacks = pool.filter(u => u.tag === '攻击');
+    if (attacks.length) {
+      picks.push(attacks[Math.floor(Math.random() * attacks.length)]);
+    }
+    const rest = pool.filter(u => !picks.includes(u));
+    while (picks.length < 3 && rest.length) {
+      picks.push(rest.splice(Math.floor(Math.random() * rest.length), 1)[0]);
+    }
+    // 打乱三张牌的展示顺序
+    for (let i = picks.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [picks[i], picks[j]] = [picks[j], picks[i]];
+    }
+    if (!picks.length) { pendingLevels = 0; state = 'playing'; return; }
+    state = 'levelup';
+    pointer.active = false; keys.clear();
+    currentPicks = picks;
+    cards.innerHTML = '';
+    picks.forEach((u, i) => {
+      const btn = document.createElement('button');
+      btn.className = 'card';
+      btn.dataset.tag = u.tag;
+      btn.innerHTML = `<span class="tag">${u.tag}</span><span class="cname">${u.name}</span><span class="cdesc">${u.desc}</span><span class="ckey">${i + 1}</span>`;
+      btn.addEventListener('click', () => chooseUpgrade(i));
+      cards.appendChild(btn);
+    });
+    cardsOverlay.classList.remove('hidden');
+    sfx('level');
+  }
+
+  function chooseUpgrade(i) {
+    if (state !== 'levelup') return;
+    const u = currentPicks[i];
+    if (!u) return;
+    u.apply();
+    taken[u.id] = (taken[u.id] || 0) + 1;
+    pendingLevels--;
+    cardsOverlay.classList.add('hidden');
+    if (pendingLevels > 0) openLevelUp();
+    else state = 'playing';
+    refreshHud();
+  }
+
+  // ---------- 实体生成 ----------
+  function burst(x, y, color, n, spd = 180, size = 2.6, life = 0.45) {
+    for (let i = 0; i < n; i++) {
+      const a = Math.random() * Math.PI * 2, v = spd * (0.35 + Math.random() * 0.8);
+      const lf = life * (0.6 + Math.random() * 0.7);
+      parts.push({ x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, life: lf, max: lf, color, size: size * (0.6 + Math.random() * 0.8) });
+    }
+  }
+
+  function pickType() {
+    const r = Math.random();
+    if (elapsed < 28) return 'slime';
+    if (elapsed < 75) return r < 0.68 ? 'slime' : 'bat';
+    return r < 0.42 ? 'slime' : (r < 0.76 ? 'bat' : 'brute');
+  }
+
+  function spawnEnemy(type) {
+    const base = ENEMY_BASE[type];
+    const m = 34;
+    const side = Math.floor(Math.random() * 4);
+    let x, y;
+    if (side === 0) { x = Math.random() * W; y = -m; }
+    else if (side === 1) { x = W + m; y = Math.random() * H; }
+    else if (side === 2) { x = Math.random() * W; y = H + m; }
+    else { x = -m; y = Math.random() * H; }
+
+    const hpMul = type === 'elite' ? 1 + elapsed / 100 : 1 + elapsed / 70;
+    const hp = base.hp * hpMul;
+    enemies.push({
+      id: nextEnemyId++, type, x, y, r: base.r,
+      speed: base.speed * rnd(0.88, 1.12),
+      hp, maxHp: hp,
+      dmg: base.dmg * (type === 'elite' ? 1 + elapsed / 220 : 1 + elapsed / 140),
+      xp: base.xp, color: base.color, seed: rnd(0, 10), flash: 0, dead: false,
+    });
+  }
+
+  function nearestEnemy() {
+    let found = null, bd = Infinity;
+    for (const e of enemies) {
+      if (e.dead) continue;
+      const dx = e.x - P.x, dy = e.y - P.y, d = dx * dx + dy * dy;
+      if (d < bd) { bd = d; found = e; }
+    }
+    return found ? { e: found, d: Math.sqrt(bd) } : null;
+  }
+
+  function shoot(target) {
+    let ax = P.aim.x, ay = P.aim.y;
+    if (target) {
+      ax = target.e.x - P.x; ay = target.e.y - P.y;
+      const l = Math.hypot(ax, ay) || 1;
+      ax /= l; ay /= l;
+      P.aim = { x: ax, y: ay };
+    }
+    const baseA = Math.atan2(ay, ax);
+    const n = S.projCount;
+    for (let i = 0; i < n; i++) {
+      const a = baseA + (i - (n - 1) / 2) * 0.14;
+      bullets.push({
+        x: P.x + Math.cos(a) * 18, y: P.y + Math.sin(a) * 18,
+        vx: Math.cos(a) * S.projSpeed, vy: Math.sin(a) * S.projSpeed,
+        r: S.projR, dmg: S.dmg, pierce: S.pierce, life: 1.25, hit: new Set(),
+      });
+    }
+  }
+
+  function addXp(v) {
+    P.xp += v * S.xpMul;
+    while (P.xp >= P.xpNext) {
+      P.xp -= P.xpNext;
+      P.level++;
+      P.xpNext = 4 + (P.level - 1) * 3;
+      P.hp = Math.min(S.maxHp, P.hp + S.maxHp * 0.1);
+      pendingLevels++;
+    }
+  }
+
+  function damageEnemy(e, dmg, crit) {
+    e.hp -= dmg;
+    e.flash = 0.12;
+    texts.push({
+      x: e.x + rnd(-7, 7), y: e.y - e.r - 4, vy: -46,
+      life: 0.55, max: 0.55,
+      text: crit ? Math.round(dmg) + '!' : String(Math.round(dmg)),
+      color: crit ? '#fbbf24' : '#e2e8f0', size: crit ? 17 : 13,
+    });
+    if (e.hp <= 0 && !e.dead) {
+      e.dead = true;
+      kills++;
+      if (S.leech > 0) P.hp = Math.min(S.maxHp, P.hp + S.leech);
+      burst(e.x, e.y, e.color, e.type === 'elite' ? 26 : 7, e.type === 'elite' ? 260 : 170, e.type === 'elite' ? 3.6 : 2.2);
+      if (e.type === 'elite') shakeIt(0.25, 6);
+      const pieces = e.xp >= 8 ? 6 : 1;
+      for (let i = 0; i < pieces; i++) {
+        const a = Math.random() * Math.PI * 2, rr = Math.random() * 26;
+        gems.push({ x: e.x + Math.cos(a) * rr, y: e.y + Math.sin(a) * rr, v: e.xp / pieces, seed: rnd(0, 6) });
+      }
+      if (now - lastHitSfx > 0.055) { lastHitSfx = now; sfx('hit'); }
+    }
+  }
+
+  function hitPlayer(e) {
+    P.hp = Math.max(0, P.hp - e.dmg);
+    P.hurtCd = 0.95;
+    shakeIt(0.22, 7);
+    burst(P.x, P.y, '#38bdf8', 10, 190, 2.6);
+    const dx = e.x - P.x, dy = e.y - P.y, d = Math.hypot(dx, dy) || 1;
+    if (e.type !== 'elite') { e.x += (dx / d) * 26; e.y += (dy / d) * 26; }
+    sfx('hurt');
+    if (P.hp <= 0) gameOver();
+  }
+
+  function shakeIt(t, mag) {
+    shakeT = Math.max(shakeT, t);
+    shakeMag = Math.max(shakeMag, mag);
+  }
+
+  // ---------- 每帧逻辑 ----------
+  function update(dt) {
+    elapsed += dt;
+    if (elapsed >= RUN_TIME) { win(); return; }
+
+    if (S.regen > 0 && P.hp < S.maxHp) P.hp = Math.min(S.maxHp, P.hp + S.regen * dt);
+    if (P.hurtCd > 0) P.hurtCd -= dt;
+
+    // 玩家移动
+    let mx = 0, my = 0;
+    if (keys.has('KeyA') || keys.has('ArrowLeft')) mx -= 1;
+    if (keys.has('KeyD') || keys.has('ArrowRight')) mx += 1;
+    if (keys.has('KeyW') || keys.has('ArrowUp')) my -= 1;
+    if (keys.has('KeyS') || keys.has('ArrowDown')) my += 1;
+    if (!mx && !my && pointer.active) {
+      const dx = pointer.x - P.x, dy = pointer.y - P.y, d = Math.hypot(dx, dy);
+      if (d > 6) { mx = dx / d; my = dy / d; }
+    }
+    const ml = Math.hypot(mx, my);
+    if (ml > 0) {
+      const ux = mx / ml, uy = my / ml;
+      P.x += ux * S.speed * dt;
+      P.y += uy * S.speed * dt;
+      P.aim = { x: ux, y: uy };
+    }
+    P.x = Math.min(W - P.r, Math.max(P.r, P.x));
+    P.y = Math.min(H - P.r, Math.max(P.r, P.y));
+
+    // 自动攻击
+    P.fireCd -= dt;
+    const target = nearestEnemy();
+    if (P.fireCd <= 0) {
+      shoot(target);
+      P.fireCd = 1 / S.fireRate;
+    }
+
+    // 子弹移动与碰撞
+    for (const b of bullets) {
+      b.x += b.vx * dt;
+      b.y += b.vy * dt;
+      b.life -= dt;
+      if (b.x < -30 || b.x > W + 30 || b.y < -30 || b.y > H + 30) b.life = 0;
+    }
+    for (const b of bullets) {
+      if (b.life <= 0) continue;
+      for (const e of enemies) {
+        if (e.dead || b.hit.has(e.id)) continue;
+        const dx = e.x - b.x, dy = e.y - b.y, rr = e.r + b.r;
+        if (dx * dx + dy * dy > rr * rr) continue;
+        b.hit.add(e.id);
+        const crit = Math.random() < S.crit;
+        damageEnemy(e, b.dmg * (crit ? S.critMul : 1), crit);
+        burst(b.x, b.y, '#fbbf24', 2, 120, 1.8, 0.2);
+        if (b.pierce > 0) b.pierce -= 1;
+        else { b.life = 0; break; }
+      }
+    }
+    bullets = bullets.filter(b => b.life > 0);
+
+    // 敌人移动与碰撞
+    for (const e of enemies) {
+      if (e.dead) continue;
+      const dx = P.x - e.x, dy = P.y - e.y, d = Math.hypot(dx, dy) || 1;
+      const wobble = Math.sin(now * 2.2 + e.seed) * 0.35 * Math.min(1, 90 / d);
+      const ang = Math.atan2(dy, dx) + wobble;
+      e.x += Math.cos(ang) * e.speed * dt;
+      e.y += Math.sin(ang) * e.speed * dt;
+      if (e.flash > 0) e.flash -= dt;
+      if (d < e.r + P.r && P.hurtCd <= 0) hitPlayer(e);
+    }
+    enemies = enemies.filter(e => !e.dead);
+
+    // 经验宝石
+    for (const g of gems) {
+      const dx = P.x - g.x, dy = P.y - g.y, d = Math.hypot(dx, dy) || 1;
+      if (d < S.pickup) {
+        const pull = Math.min(d, (260 + (S.pickup - d) * 4) * dt);
+        g.x += dx / d * pull;
+        g.y += dy / d * pull;
+      }
+      if (d < P.r + 10) { g.gone = true; addXp(g.v); }
+    }
+    gems = gems.filter(g => !g.gone);
+
+    // 粒子与飘字
+    for (const p of parts) {
+      p.x += p.vx * dt; p.y += p.vy * dt;
+      p.vx *= (1 - Math.min(0.9, 3 * dt)); p.vy *= (1 - Math.min(0.9, 3 * dt));
+      p.life -= dt;
+    }
+    parts = parts.filter(p => p.life > 0);
+    for (const t of texts) { t.y += t.vy * dt; t.life -= dt; }
+    texts = texts.filter(t => t.life > 0);
+
+    // 刷怪
+    spawnTimer -= dt;
+    if (spawnTimer <= 0) {
+      spawnTimer = Math.max(0.42, 0.95 - elapsed * 0.0024);
+      const count = 1 + Math.floor(elapsed / 65);
+      for (let i = 0; i < count && enemies.length < 90; i++) spawnEnemy(pickType());
+    }
+    if (eliteIdx < ELITE_AT.length && elapsed >= ELITE_AT[eliteIdx]) {
+      const final = eliteIdx === ELITE_AT.length - 1;
+      eliteIdx++;
+      spawnEnemy('elite');
+      toast(final ? '最终精英来袭，撑住！' : '精英怪来袭！');
+      shakeIt(0.3, 6);
+    }
+
+    refreshHud();
+
+    if (pendingLevels > 0 && state === 'playing') openLevelUp();
+  }
+
+  function refreshHud() {
+    hpFill.style.width = Math.max(0, Math.min(100, P.hp / S.maxHp * 100)) + '%';
+    hpText.textContent = `${Math.ceil(Math.max(0, P.hp))}/${Math.round(S.maxHp)}`;
+    xpFill.style.width = Math.max(0, Math.min(100, P.xp / P.xpNext * 100)) + '%';
+    lvlText.textContent = String(P.level);
+    killText.textContent = String(kills);
+    timeText.textContent = fmtTime(elapsed);
+  }
+
+  // ---------- 绘制 ----------
+  function drawGems() {
+    for (const g of gems) {
+      const s = 5 + Math.sin(now * 5 + g.seed) * 0.8;
+      ctx.save();
+      ctx.translate(g.x, g.y);
+      ctx.rotate(Math.PI / 4);
+      ctx.fillStyle = '#2dd4bf';
+      ctx.fillRect(-s, -s, s * 2, s * 2);
+      ctx.fillStyle = 'rgba(255,255,255,.35)';
+      ctx.fillRect(-s, -s, s, s);
+      ctx.restore();
+    }
+  }
+
+  function drawBullets() {
+    for (const b of bullets) {
+      ctx.fillStyle = 'rgba(251,191,36,.28)';
+      ctx.beginPath(); ctx.arc(b.x, b.y, b.r + 3.5, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#fbbf24';
+      ctx.beginPath(); ctx.arc(b.x, b.y, b.r, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = '#fff7d6';
+      ctx.beginPath(); ctx.arc(b.x - b.r * 0.25, b.y - b.r * 0.25, b.r * 0.4, 0, Math.PI * 2); ctx.fill();
+    }
+  }
+
+  function drawEnemies() {
+    for (const e of enemies) {
+      const wob = Math.sin(now * 7 + e.seed);
+      if (e.type === 'slime') {
+        ctx.fillStyle = e.flash > 0 ? '#e2e8f0' : '#34d399';
+        ctx.beginPath();
+        ctx.ellipse(e.x, e.y + wob * 1.2, e.r * (1 + wob * 0.07), e.r * (1 - wob * 0.07), 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = 'rgba(255,255,255,.3)';
+        ctx.beginPath(); ctx.arc(e.x - e.r * 0.3, e.y - e.r * 0.35, e.r * 0.24, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = '#04261c';
+        ctx.beginPath();
+        ctx.arc(e.x - e.r * 0.28, e.y, 2, 0, Math.PI * 2);
+        ctx.arc(e.x + e.r * 0.28, e.y, 2, 0, Math.PI * 2);
+        ctx.fill();
+      } else if (e.type === 'bat') {
+        const flap = Math.abs(Math.sin(now * 16 + e.seed));
+        ctx.fillStyle = e.flash > 0 ? '#e2e8f0' : '#a78bfa';
+        ctx.beginPath();
+        ctx.moveTo(e.x - e.r * 0.3, e.y);
+        ctx.lineTo(e.x - e.r * 2.0, e.y - e.r * (0.4 + flap));
+        ctx.lineTo(e.x - e.r * 0.5, e.y + e.r * 0.55);
+        ctx.closePath(); ctx.fill();
+        ctx.beginPath();
+        ctx.moveTo(e.x + e.r * 0.3, e.y);
+        ctx.lineTo(e.x + e.r * 2.0, e.y - e.r * (0.4 + flap));
+        ctx.lineTo(e.x + e.r * 0.5, e.y + e.r * 0.55);
+        ctx.closePath(); ctx.fill();
+        ctx.beginPath(); ctx.arc(e.x, e.y, e.r, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = '#1e1147';
+        ctx.beginPath();
+        ctx.arc(e.x - 3, e.y - 1, 1.7, 0, Math.PI * 2);
+        ctx.arc(e.x + 3, e.y - 1, 1.7, 0, Math.PI * 2);
+        ctx.fill();
+      } else if (e.type === 'brute') {
+        ctx.fillStyle = e.flash > 0 ? '#e2e8f0' : '#fb7185';
+        ctx.beginPath();
+        ctx.moveTo(e.x - e.r * 0.75, e.y - e.r * 0.55);
+        ctx.lineTo(e.x - e.r * 1.15, e.y - e.r * 1.25);
+        ctx.lineTo(e.x - e.r * 0.3, e.y - e.r * 0.85);
+        ctx.closePath(); ctx.fill();
+        ctx.beginPath();
+        ctx.moveTo(e.x + e.r * 0.75, e.y - e.r * 0.55);
+        ctx.lineTo(e.x + e.r * 1.15, e.y - e.r * 1.25);
+        ctx.lineTo(e.x + e.r * 0.3, e.y - e.r * 0.85);
+        ctx.closePath(); ctx.fill();
+        ctx.beginPath(); ctx.arc(e.x, e.y, e.r, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = '#3b0a14';
+        ctx.beginPath();
+        ctx.arc(e.x - e.r * 0.32, e.y - 1, 2.6, 0, Math.PI * 2);
+        ctx.arc(e.x + e.r * 0.32, e.y - 1, 2.6, 0, Math.PI * 2);
+        ctx.fill();
+      } else {
+        ctx.fillStyle = e.flash > 0 ? '#f8fafc' : '#f43f5e';
+        for (let i = 0; i < 10; i++) {
+          const ang = (i / 10) * Math.PI * 2 + now * 0.8;
+          const r1 = e.r * 1.05, r2 = e.r * 1.38;
+          ctx.beginPath();
+          ctx.moveTo(e.x + Math.cos(ang - 0.16) * r1, e.y + Math.sin(ang - 0.16) * r1);
+          ctx.lineTo(e.x + Math.cos(ang) * r2, e.y + Math.sin(ang) * r2);
+          ctx.lineTo(e.x + Math.cos(ang + 0.16) * r1, e.y + Math.sin(ang + 0.16) * r1);
+          ctx.closePath(); ctx.fill();
+        }
+        ctx.beginPath(); ctx.arc(e.x, e.y, e.r, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = '#450a0a';
+        ctx.beginPath();
+        ctx.arc(e.x - e.r * 0.3, e.y - 2, 4.5, 0, Math.PI * 2);
+        ctx.arc(e.x + e.r * 0.3, e.y - 2, 4.5, 0, Math.PI * 2);
+        ctx.fill();
+        const w = e.r * 2.4, h = 5, bx = e.x - w / 2, by = e.y - e.r * 1.85;
+        ctx.fillStyle = 'rgba(2,6,18,.7)'; ctx.fillRect(bx, by, w, h);
+        ctx.fillStyle = '#f43f5e'; ctx.fillRect(bx, by, w * Math.max(0, e.hp / e.maxHp), h);
+      }
+    }
+  }
+
+  function drawPlayer() {
+    const alpha = P.hurtCd > 0 && Math.floor(now * 20) % 2 === 0 ? 0.4 : 1;
+    const a = Math.atan2(P.aim.y, P.aim.x);
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    ctx.fillStyle = 'rgba(56,189,248,.16)';
+    ctx.beginPath(); ctx.arc(P.x, P.y, P.r + 8, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#38bdf8';
+    ctx.beginPath(); ctx.arc(P.x, P.y, P.r, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = 'rgba(255,255,255,.32)';
+    ctx.beginPath(); ctx.arc(P.x - 4, P.y - 5, 5, 0, Math.PI * 2); ctx.fill();
+    const px = -Math.sin(a), py = Math.cos(a);
+    ctx.fillStyle = '#062a3f';
+    for (const s of [-1, 1]) {
+      ctx.beginPath();
+      ctx.arc(P.x + Math.cos(a) * 4 + px * 5.5 * s, P.y + Math.sin(a) * 4 + py * 5.5 * s, 2.3, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.strokeStyle = '#e0f2fe';
+    ctx.lineWidth = 4;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(P.x + Math.cos(a) * (P.r - 2), P.y + Math.sin(a) * (P.r - 2));
+    ctx.lineTo(P.x + Math.cos(a) * (P.r + 10), P.y + Math.sin(a) * (P.r + 10));
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  function drawParts() {
+    for (const p of parts) {
+      ctx.globalAlpha = Math.max(0, p.life / p.max);
+      ctx.fillStyle = p.color;
+      ctx.beginPath(); ctx.arc(p.x, p.y, p.size, 0, Math.PI * 2); ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  function drawTexts() {
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    for (const t of texts) {
+      ctx.globalAlpha = Math.max(0, Math.min(1, t.life / t.max * 1.4));
+      ctx.font = `700 ${t.size}px system-ui, "Microsoft YaHei", sans-serif`;
+      ctx.fillStyle = 'rgba(0,0,0,.5)';
+      ctx.fillText(t.text, t.x + 1, t.y + 1);
+      ctx.fillStyle = t.color;
+      ctx.fillText(t.text, t.x, t.y);
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  function render() {
+    ctx.save();
+    if (shakeT > 0) {
+      const k = shakeMag * Math.min(1, shakeT / 0.22);
+      ctx.translate((Math.random() * 2 - 1) * k, (Math.random() * 2 - 1) * k);
+    }
+    ctx.fillStyle = floorPattern;
+    ctx.fillRect(-24, -24, W + 48, H + 48);
+    drawGems();
+    drawBullets();
+    drawEnemies();
+    drawPlayer();
+    drawParts();
+    drawTexts();
+    ctx.fillStyle = vignette;
+    ctx.fillRect(0, 0, W, H);
+    ctx.restore();
+  }
+
+  // ---------- 主循环 ----------
+  let last = 0;
+  function loop(ts) {
+    const dt = Math.min(Math.max((ts - last) / 1000, 0), 0.05);
+    last = ts;
+    now = ts / 1000;
+    if (shakeT > 0) { shakeT -= dt; if (shakeT <= 0) shakeMag = 0; }
+    if (state === 'playing') update(dt);
+    render();
+    requestAnimationFrame(loop);
+  }
+
+  resetRun();
+  showStart();
+  requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>
