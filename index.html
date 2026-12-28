@@ -368,6 +368,7 @@
   let now = 0;
   let elapsed = 0, kills = 0, spawnTimer = 0, eliteIdx = 0, nextEnemyId = 1, pendingLevels = 0;
   let shakeT = 0, shakeMag = 0;
+  let facing = 1, walkPhase = 0, moveBlend = 0, blinkTimer = 2.2, blinkT = 0, stepMark = 0;
   let currentPicks = [];
   let taken = {};
   let enemies = [], bullets = [], gems = [], parts = [], texts = [];
@@ -389,7 +390,7 @@
   }
 
   let S = defaultStats();
-  const P = { x: W / 2, y: H / 2, r: 15, hp: 100, hurtCd: 0, aim: { x: 1, y: 0 }, fireCd: 0, xp: 0, level: 1, xpNext: 4 };
+  const P = { x: W / 2, y: H / 2, r: 15, hp: 100, hurtCd: 0, aim: { x: 1, y: 0 }, fireCd: 0, kick: 0, xp: 0, level: 1, xpNext: 4 };
 
   let best = { time: 0, kills: 0, cleared: false };
   try { best = Object.assign(best, JSON.parse(localStorage.getItem(BEST_KEY) || '{}')); } catch (e) {}
@@ -552,7 +553,8 @@
   function resetRun() {
     S = defaultStats();
     P.x = W / 2; P.y = H / 2; P.hp = S.maxHp; P.hurtCd = 0; P.aim = { x: 1, y: 0 }; P.fireCd = 0;
-    P.xp = 0; P.level = 1; P.xpNext = 4;
+    P.xp = 0; P.level = 1; P.xpNext = 4; P.kick = 0;
+    facing = 1; walkPhase = 0; moveBlend = 0; blinkTimer = 2.2; blinkT = 0; stepMark = 0;
     elapsed = 0; kills = 0; spawnTimer = 0.4; eliteIdx = 0; nextEnemyId = 1; pendingLevels = 0;
     enemies = []; bullets = []; gems = []; parts = []; texts = []; taken = {};
     shakeT = 0; shakeMag = 0; currentPicks = [];
@@ -765,6 +767,7 @@
   }
 
   function shoot(target) {
+    P.kick = 1;
     let ax = P.aim.x, ay = P.aim.y;
     if (target) {
       ax = target.e.x - P.x; ay = target.e.y - P.y;
@@ -859,7 +862,20 @@
       P.x += ux * S.speed * dt;
       P.y += uy * S.speed * dt;
       P.aim = { x: ux, y: uy };
+      if (ux > 0.25) facing = 1;
+      else if (ux < -0.25) facing = -1;
+      walkPhase += dt * 8.2 * (S.speed / 175);
+      const stepNow = Math.floor(walkPhase / Math.PI);
+      if (stepNow !== stepMark) {
+        stepMark = stepNow;
+        burst(P.x - facing * 7 + (Math.random() * 6 - 3), P.y + 11, '#7c8699', 2, 30, 2.1, 0.3);
+      }
     }
+    moveBlend += ((ml > 0 ? 1 : 0) - moveBlend) * Math.min(1, dt * 12);
+    if (P.kick > 0) P.kick = Math.max(0, P.kick - dt * 6);
+    blinkTimer -= dt;
+    if (blinkTimer <= 0) { blinkTimer = 2.2 + Math.random() * 2.8; blinkT = 0.12; }
+    if (blinkT > 0) blinkT -= dt;
     P.x = Math.min(W - P.r, Math.max(P.r, P.x));
     P.y = Math.min(H - P.r, Math.max(P.r, P.y));
 
@@ -1060,32 +1076,218 @@
     }
   }
 
+  // ---------- 主角绘制：按参考图还原的黄色小胖墩（3/4 侧面，含待机 / 行走动画） ----------
   function drawPlayer() {
-    const alpha = P.hurtCd > 0 && Math.floor(now * 20) % 2 === 0 ? 0.4 : 1;
-    const a = Math.atan2(P.aim.y, P.aim.x);
+    const f = facing;
+    const mv = moveBlend;                       // 0 = 站立，1 = 行走
+    const ph = walkPhase;
+    const SC = 0.94;
+    const step = Math.sin(ph);
+    const idle = Math.sin(now * 2.3);
+    const bob = (1 - mv) * idle * 0.7 + mv * -Math.abs(step) * 2.4;
+    const hurt = P.hurtCd > 0 && Math.floor(now * 20) % 2 === 0;
+    const lookMag = Math.hypot(P.aim.x, P.aim.y) || 1;
+    const lx = (P.aim.x / lookMag) * f, ly = P.aim.y / lookMag;
+    const blink = blinkT > 0;
+    const jig = Math.sin(ph * 2) * 1.1 * mv;    // 肚皮随步伐轻微抖动
+
     ctx.save();
-    ctx.globalAlpha = alpha;
-    ctx.fillStyle = 'rgba(56,189,248,.16)';
-    ctx.beginPath(); ctx.arc(P.x, P.y, P.r + 8, 0, Math.PI * 2); ctx.fill();
-    ctx.fillStyle = '#38bdf8';
-    ctx.beginPath(); ctx.arc(P.x, P.y, P.r, 0, Math.PI * 2); ctx.fill();
-    ctx.fillStyle = 'rgba(255,255,255,.32)';
-    ctx.beginPath(); ctx.arc(P.x - 4, P.y - 5, 5, 0, Math.PI * 2); ctx.fill();
-    const px = -Math.sin(a), py = Math.cos(a);
-    ctx.fillStyle = '#062a3f';
-    for (const s of [-1, 1]) {
+    // 地面阴影
+    ctx.fillStyle = 'rgba(2,6,16,.42)';
+    ctx.beginPath();
+    ctx.ellipse(P.x, P.y + 13.5, 14.5 - Math.min(1.2, Math.abs(bob) * 0.4), 4.8, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.globalAlpha = hurt ? 0.45 : 1;
+    ctx.translate(P.x, P.y + 12 + bob);
+    ctx.rotate(mv * 0.05);
+    ctx.scale(f * SC, SC);
+
+    // ---- 双腿与大脚（先画，腿根被身体盖住）----
+    drawLeg(-4.6, -step, mv, true);    // 远侧腿
+    drawLeg(1.6, step, mv, false);     // 近侧腿
+
+    // ---- 身体：上窄下宽的梨形，右侧（+x）是面朝的方向 ----
+    ctx.beginPath();
+    ctx.moveTo(1.5, -54);
+    ctx.bezierCurveTo(6.6, -54, 9.8, -51.4, 10.2, -48);
+    ctx.bezierCurveTo(10.4, -46, 9.4, -44.6, 9.3, -42.6);
+    ctx.bezierCurveTo(9.2, -39.4, 13.3, -34.6, 14.6, -29.6);
+    ctx.bezierCurveTo(16.0, -24.4, 15.4, -17.4, 10.6, -14.0);
+    ctx.bezierCurveTo(7.0, -11.8, 2.0, -11.6, -2.5, -12.2);
+    ctx.bezierCurveTo(-7.6, -12.8, -11.0, -14.2, -12.4, -18.0);
+    ctx.bezierCurveTo(-14.0, -23.0, -13.6, -28.6, -11.8, -33.0);
+    ctx.bezierCurveTo(-10.2, -37.0, -9.0, -39.8, -8.8, -43.2);
+    ctx.bezierCurveTo(-8.6, -49.2, -4.0, -54, 1.5, -54);
+    ctx.closePath();
+    const bodyGrad = ctx.createLinearGradient(-10, -54, 10, -12);
+    bodyGrad.addColorStop(0, '#FFD84E');
+    bodyGrad.addColorStop(0.45, '#FCC22F');
+    bodyGrad.addColorStop(1, '#EFA21C');
+    ctx.fillStyle = bodyGrad;
+    ctx.fill();
+    ctx.lineJoin = 'round';
+    ctx.lineWidth = 2.0;
+    ctx.strokeStyle = '#A65A0C';
+    ctx.stroke();
+
+    // ---- 身体内部：奶油色大肚皮、头顶高光、底部暗部 ----
+    ctx.save();
+    ctx.clip();
+    ctx.save();
+    ctx.translate(3.0, -22.6 + jig * 0.5);
+    ctx.rotate(-0.08);
+    ctx.scale(1 + jig * 0.012, 1);
+    const bg = ctx.createRadialGradient(0.5, -2.5, 1.5, 0, 0, 15.2);
+    bg.addColorStop(0, 'rgba(255,240,205,.97)');
+    bg.addColorStop(0.55, 'rgba(255,226,170,.92)');
+    bg.addColorStop(1, 'rgba(255,205,130,0)');
+    ctx.fillStyle = bg;
+    ctx.beginPath();
+    ctx.ellipse(0, 0, 11.6, 13.6, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+    // 头顶高光
+    ctx.fillStyle = 'rgba(255,255,255,.28)';
+    ctx.beginPath();
+    ctx.ellipse(-2.2, -50.6, 4.6, 2.6, 0.35, 0, Math.PI * 2);
+    ctx.fill();
+    // 后背与底部暗部
+    const shade = ctx.createLinearGradient(0, -24, -2, -12);
+    shade.addColorStop(0, 'rgba(170,86,10,0)');
+    shade.addColorStop(1, 'rgba(150,72,8,.34)');
+    ctx.fillStyle = shade;
+    ctx.fillRect(-18, -26, 36, 18);
+    const backShade = ctx.createLinearGradient(-14, 0, -4, 0);
+    backShade.addColorStop(0, 'rgba(150,72,8,.22)');
+    backShade.addColorStop(1, 'rgba(150,72,8,0)');
+    ctx.fillStyle = backShade;
+    ctx.fillRect(-16, -52, 14, 42);
+    ctx.restore();
+
+    // ---- 抱在肚子上的手与横过肚皮的手臂 ----
+    // 前侧手：从肚皮前缘探出
+    drawHand(11.3, -24.2 + jig * 0.5, -0.28, 3.5, 4.4, 1);
+    // 主手臂：从后背侧绕过肚子（手臂是黄色，只有手掌是橄榄色）
+    ctx.lineCap = 'round';
+    for (const [w, col] of [[7.6, '#A65A0C'], [5.4, '#F8BC31']]) {
+      ctx.strokeStyle = col;
+      ctx.lineWidth = w;
       ctx.beginPath();
-      ctx.arc(P.x + Math.cos(a) * 4 + px * 5.5 * s, P.y + Math.sin(a) * 4 + py * 5.5 * s, 2.3, 0, Math.PI * 2);
-      ctx.fill();
+      ctx.moveTo(-10.8, -27.6);
+      ctx.quadraticCurveTo(-7.2, -21.4 + jig * 0.4, 0.2, -23.4 + jig * 0.5);
+      ctx.stroke();
     }
-    ctx.strokeStyle = '#e0f2fe';
-    ctx.lineWidth = 4;
+    drawHand(2.6, -23.4 + jig * 0.5, -0.18, 4.2, 4.9, 0);
+
+    // ---- 眼睛（3/4 侧面：近眼大、远眼小且贴着前缘）----
+    if (blink) {
+      ctx.strokeStyle = '#8A4B0C';
+      ctx.lineWidth = 1.9;
+      ctx.lineCap = 'round';
+      ctx.beginPath(); ctx.arc(3.5, -46.6, 3.1, Math.PI * 0.15, Math.PI * 0.85); ctx.stroke();
+      ctx.beginPath(); ctx.arc(8.5, -47.2, 2.1, Math.PI * 0.15, Math.PI * 0.85); ctx.stroke();
+    } else {
+      drawEye(8.5, -47.6, 2.5, lx, ly);
+      drawEye(3.5, -47.2, 3.6, lx, ly);
+    }
+
+    // ---- 嘴（贴在脸部前缘的短横弧线）----
+    ctx.strokeStyle = '#7A4208';
+    ctx.lineWidth = 1.5;
     ctx.lineCap = 'round';
     ctx.beginPath();
-    ctx.moveTo(P.x + Math.cos(a) * (P.r - 2), P.y + Math.sin(a) * (P.r - 2));
-    ctx.lineTo(P.x + Math.cos(a) * (P.r + 10), P.y + Math.sin(a) * (P.r + 10));
+    ctx.moveTo(8.0, -43.5);
+    ctx.quadraticCurveTo(9.2, -42.5, 10.3, -43.3);
     ctx.stroke();
+
     ctx.restore();
+
+    // ---- 手上的能量光球（朝瞄准方向）----
+    const ax = P.aim.x / lookMag, ay = P.aim.y / lookMag;
+    const ox = P.x + ax * 25, oy = P.y - 7 + ay * 19;
+    const pulse = 1 + Math.sin(now * 9) * 0.12 + P.kick * 0.9;
+    ctx.save();
+    ctx.globalAlpha = 0.3;
+    ctx.fillStyle = '#fbbf24';
+    ctx.beginPath(); ctx.arc(ox, oy, (7 + P.kick * 6) * pulse, 0, Math.PI * 2); ctx.fill();
+    ctx.globalAlpha = 1;
+    ctx.fillStyle = '#FFE59A';
+    ctx.beginPath(); ctx.arc(ox, oy, 4.4 * pulse, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#fffdf2';
+    ctx.beginPath(); ctx.arc(ox - 1, oy - 1.2, 2.1 * pulse, 0, Math.PI * 2); ctx.fill();
+    ctx.restore();
+  }
+
+  function drawLeg(hx, swing, mv, far) {
+    const lift = Math.max(0, swing) * 4.3 * mv;
+    const ax = hx + 0.8 + swing * 4.9 * mv;    // 脚踝
+    const ay = -3.4 - lift;
+    const legColor = far ? '#4C471C' : '#645F27';
+    const footColor = far ? '#5E5823' : '#867D36';
+    const footEdge = far ? '#2B270A' : '#403B12';
+    // 短腿：从身体下缘伸到脚踝
+    ctx.strokeStyle = legColor;
+    ctx.lineWidth = 6.8;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(hx, -14.5);
+    ctx.quadraticCurveTo(hx + 0.6 + swing * 1.5 * mv, -8.5, ax, ay - 1.2);
+    ctx.stroke();
+    // 大脚掌（脚尖朝前）
+    ctx.save();
+    ctx.translate(ax + 2.2, ay);
+    ctx.rotate(0.06 + swing * 0.12 * mv);
+    ctx.fillStyle = footColor;
+    ctx.strokeStyle = footEdge;
+    ctx.lineWidth = 1.25;
+    ctx.beginPath();
+    ctx.ellipse(0, 0, 6.5, 3.35, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.strokeStyle = 'rgba(40,36,10,.7)';
+    ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.moveTo(3.6, -2.0); ctx.lineTo(4.1, 1.6); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(5.6, -1.5); ctx.lineTo(6.0, 1.2); ctx.stroke();
+    ctx.restore();
+  }
+
+  function drawHand(cx, cy, rot, rx, ry, fingersDir) {
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.rotate(rot);
+    ctx.fillStyle = '#7C7432';
+    ctx.strokeStyle = '#3E3A12';
+    ctx.lineWidth = 1.3;
+    ctx.beginPath();
+    ctx.ellipse(0, 0, rx, ry, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.strokeStyle = 'rgba(52,48,14,.8)';
+    ctx.lineWidth = 1.05;
+    ctx.lineCap = 'round';
+    for (let i = -1; i <= 1; i++) {
+      const ox = i * rx * 0.55;
+      ctx.beginPath();
+      ctx.moveTo(ox - 0.6, -ry * 0.55);
+      ctx.quadraticCurveTo(ox + 1.0 * fingersDir, 0, ox - 0.4, ry * 0.6);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  function drawEye(cx, cy, r, lx, ly) {
+    ctx.fillStyle = '#274E1B';
+    ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#79BE3E';
+    ctx.beginPath(); ctx.arc(cx, cy, r * 0.88, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#9AD65C';
+    ctx.beginPath(); ctx.arc(cx + r * 0.1, cy + r * 0.14, r * 0.6, 0, Math.PI * 2); ctx.fill();
+    const px = cx + lx * r * 0.34, py = cy + ly * r * 0.32;
+    ctx.fillStyle = '#0B130C';
+    ctx.beginPath(); ctx.arc(px, py, r * 0.52, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = 'rgba(255,255,255,.92)';
+    ctx.beginPath(); ctx.arc(px - r * 0.2, py - r * 0.22, r * 0.2, 0, Math.PI * 2); ctx.fill();
   }
 
   function drawParts() {
