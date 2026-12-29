@@ -549,7 +549,7 @@
   const BEST_KEY = 'survival3d-best-v1';
   const MUTE_KEY = 'survival3d-mute';
   const MODEL_KEY = 'survival3d-model-v1';
-  const GAME_VER = 'v1.10';          // 发布新版本时改这里：菜单会显示，旧缓存页面也会自动检测更新
+  const GAME_VER = 'v1.11';          // 发布新版本时改这里：菜单会显示，旧缓存页面也会自动检测更新
 
   // 跳跃手感
   const GRAVITY = 26;            // 重力加速度
@@ -777,12 +777,12 @@
           rainSrc = c.createBufferSource(); rainSrc.buffer = makeNoise(c); rainSrc.loop = true;
           const hp = c.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 480;
           const lp = c.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 5200;
-          const hs = c.createBiquadFilter(); hs.type = 'highshelf'; hs.frequency.value = 2600; hs.gain.value = 4;
+          const hs = c.createBiquadFilter(); hs.type = 'highshelf'; hs.frequency.value = 2600; hs.gain.value = 1.5;
           rainGain = c.createGain(); rainGain.gain.value = 0;
           rainSrc.connect(hp); hp.connect(lp); lp.connect(hs); hs.connect(rainGain); rainGain.connect(c.destination);
           rainSrc.start();
         }
-        const tt = c.currentTime, g = muted ? 0 : Math.min(0.09, 0.075 * v * v);
+        const tt = c.currentTime, g = muted ? 0 : Math.min(0.045, 0.035 * v * v);
         rainGain.gain.cancelScheduledValues(tt);
         rainGain.gain.setTargetAtTime(g, tt, 0.25);
       } catch (e) {}
@@ -2488,7 +2488,7 @@
     bat:   { fig: 'bunny',  scale: 0.55, color: '#ffb3d1' },
     brute: { fig: 'fox',    scale: 0.80, color: '#ffb07a' },
     elite: { fig: 'fox',    scale: 0.80, color: '#ff86c0' },
-    boss:  { fig: 'boss',   scale: 2.15, color: '#e8a92c' }
+    boss:  { fig: 'boss',   scale: 2.5, color: '#ffcf2e' }
   };
 
   let E = null;
@@ -2510,14 +2510,15 @@
         fEarIn: lam(0xffd9b8), fRim: lam(0x3a2418), fIris: lam(0xffc94a, { emissive: 0x4a2e00 }), nose: bas(0x33201a),
         eFur: lam(0xe0537f), eDark: lam(0xa8325c), eCream: lam(0xffe6ef), eLimb: lam(0x7d2c49), eFoot: lam(0x591d36),
         eEarIn: lam(0xffc1d8), eRim: lam(0x35142a), eIris: lam(0xffe07a, { emissive: 0x4a3400 }),
-        bSkin: lam(0xe8a92c), bCream: lam(0xffe9c0), bLimb: lam(0x5a4a1a), bRim: lam(0x3a1414),
-        bIris: lam(0xff3b30, { emissive: 0x400808 }), bHorn: lam(0x5e3320)
+        bSkin: lam(0xffcf2e), bCream: lam(0xfff3d9), bLimb: lam(0x5a4a1a), bRim: lam(0x2a3418),
+        bIris: lam(0x5fb83a, { emissive: 0x14300c }), bHand: lam(0x4a4638), bFoot: lam(0xb8a06a), bMouth: bas(0x6b4a1e)
       }
     };
     return E;
   }
 
-  function enemyEyes(g, rimMat, irisMat, x, y, z, rotY) {
+  function enemyEyes(g, rimMat, irisMat, x, y, z, rotY, eyeScale) {
+    const es = eyeScale || 1;
     for (const sx of [-1, 1]) {
       const grp = new THREE.Group();
       const rim = new THREE.Mesh(GEO.eyeRim, rimMat); rim.scale.set(0.95, 1.16, 0.55); grp.add(rim);
@@ -2526,6 +2527,7 @@
       const hl = new THREE.Mesh(GEO.eyeHl, MAT.white); hl.position.set(-0.03, 0.05, 0.092); grp.add(hl);
       grp.position.set(sx * x, y == null ? 1.135 : y, z == null ? 0.415 : z);
       grp.rotation.y = sx * (rotY == null ? 0.3 : rotY);
+      grp.scale.setScalar(es);
       g.add(grp);
     }
   }
@@ -2548,17 +2550,22 @@
     enemyLimbs(g, m.mSkin, m.mLimb, m.mLimb, m.mFoot);
   }
 
-  // 本关头目：同款黄色胖墩三视图放大成巨型版本，琥珀身 + 红眼 + 深色手脚 + 双角
+  // 本关头目：对照黄色胖墩三视图放大，亮黄身 + 米白大肚皮 + 绿眼黑瞳 + 微笑嘴 + 深灰手 / 浅褐脚
   function makeBossFigure(g) {
     const A = getEnemyAssets(), m = A.mats;
     const body = new THREE.Mesh(A.geo.lathe, m.bSkin); body.castShadow = true; g.add(body);
-    orb(g, m.bCream, 0, 0.74, 0.39, 0.36, 0.42, 0.245);
-    enemyEyes(g, m.bRim, m.bIris, 0.21, 1.02, 0.46);
-    enemyLimbs(g, m.bSkin, m.bLimb, m.bLimb, m.bLimb);
-    // 头顶双角
-    for (const sx of [-1, 1]) {
-      spike(g, m.bHorn, A.geo.cone4, [sx * 0.26, 1.34, 0.0], [sx * 0.32, 1, 0], 0.1, 0.34, 0.04);
-    }
+    // 米白肚皮（腹部椭圆）；引用保存给受击 Q 弹动画
+    const belly = orb(g, m.bCream, 0, 0.62, 0.38, 0.35, 0.37, 0.21);
+    belly.userData.baseScale = belly.scale.clone();
+    g.userData.belly = belly;
+    enemyEyes(g, m.bRim, m.bIris, 0.18, 1.06, 0.44, 0.25, 0.72);
+    // 微笑弧线嘴（两眼正下方，露出在白肚上方）
+    const mouthGeo = tg(new THREE.TorusGeometry(0.065, 0.02, 6, 12, Math.PI));
+    mouthGeo.rotateZ(Math.PI);
+    const mouth = new THREE.Mesh(mouthGeo, m.bMouth);
+    mouth.position.set(0, 0.92, 0.54); g.add(mouth);
+    // 手臂黄、手深灰、腿黄、脚浅褐
+    enemyLimbs(g, m.bSkin, m.bHand, m.bSkin, m.bFoot);
   }
 
   function makeBunnyFigure(g, variant) {
@@ -2623,6 +2630,7 @@
     else makeFoxFigure(fig, kind === 'elite');
     fig.scale.setScalar(look.scale);
     g.add(fig);
+    g.userData.belly = fig.userData.belly || null;
     if (kind === 'elite') {
       const aura = glowSprite(0xff6fb5, 2.3, 0.34);
       aura.position.y = 0.84;
@@ -2707,7 +2715,7 @@
       speed: d.speed * (0.92 + Math.random() * 0.16),
       phase: Math.random() * 6.28, wob: Math.random() * 6.28,
       hitT: 0, orbCd: 0, dead: false, elite, boss, spawnT: 0, frost, frozen: 0,
-      baseScale: elite ? 1.9 : 1,
+      baseScale: elite ? 1.9 : 1, belly: group.userData.belly || null,
       wingR: group.userData.wingR || null, wingL: group.userData.wingL || null,
       aura: group.userData.aura || null, bar: null, barFill: null,
       ai: 'chase', aiT: 0, dashX: 0, dashZ: 0, warn: group.userData.warnRing || null
@@ -3835,10 +3843,20 @@
         e.group.rotation.set(dashing ? 0.18 : 0, face, windup ? Math.sin(worldTime * 26) * 0.05 : Math.sin(e.phase) * 0.05);
         const pulse = windup ? 1 + Math.sin(worldTime * 20) * 0.035 : 1;
         e.group.scale.setScalar(S0 * pulse);
+        // 白肚皮：平时轻微呼吸起伏；受击瞬间压扁横向鼓出，再 Q 弹回弹
+        if (e.belly) {
+          const b0 = e.belly.userData.baseScale;
+          const breath = 1 + Math.sin(e.phase * 2) * 0.035;
+          const s = e.hitT;
+          const wob = Math.sin(worldTime * 26) * s * 0.08;
+          const by = breath * (1 - s * 0.24) + wob;
+          const bxz = breath * (1 + s * 0.16) - wob;
+          e.belly.scale.set(b0.x * bxz, b0.y * by, b0.z * bxz);
+        }
         if (e.aura) { const k = 0.9 + Math.sin(worldTime * 4) * 0.12; e.aura.scale.set(3.4 * k, 3.4 * k, 1); }
         if (e.bar) {
           e.bar.visible = true;
-          e.bar.position.set(e.x, 3.6 + Math.sin(worldTime * 2) * 0.08, e.z);
+          e.bar.position.set(e.x, 4.15 + Math.sin(worldTime * 2) * 0.08, e.z);
           e.bar.quaternion.copy(camera.quaternion);
           e.barFill.scale.x = Math.max(0.001, e.hp / e.maxHp);
         }
