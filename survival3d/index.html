@@ -4,6 +4,9 @@
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
 <meta name="theme-color" content="#0b0b22" />
+<meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
+<meta http-equiv="Pragma" content="no-cache" />
+<meta http-equiv="Expires" content="0" />
 <link rel="icon" href="data:," />
 <meta name="mobile-web-app-capable" content="yes" />
 <meta name="apple-mobile-web-app-capable" content="yes" />
@@ -163,6 +166,7 @@
   .btn.ghost{background:rgba(255,255,255,.09);color:#eef1fb;box-shadow:none;border:1px solid rgba(255,255,255,.22)}
   .btn-row{display:flex;gap:10px;flex-wrap:wrap;justify-content:center;margin-top:4px}
   .best{font-size:12.5px;color:#8e97b8}
+  .ver{font-size:11px;color:#69708f;margin-top:2px;letter-spacing:.5px}
   .stats{display:flex;gap:10px;justify-content:center;flex-wrap:wrap}
   .stats>div{
     background:rgba(255,255,255,.07);border:1px solid rgba(255,255,255,.15);
@@ -401,7 +405,7 @@
     <button class="btn ghost" id="retryBtn" type="button" hidden>重新加载</button>
   </div>
 
-<script src="models3d.js"></script>
+<script src="models3d.js?v=4"></script>
 <script>
 (() => {
   'use strict';
@@ -418,6 +422,7 @@
   const BEST_KEY = 'survival3d-best-v1';
   const MUTE_KEY = 'survival3d-mute';
   const MODEL_KEY = 'survival3d-model-v1';
+  const GAME_VER = 'v1.4';           // 发布新版本时改这里：菜单会显示，旧缓存页面也会自动检测更新
 
   // 跳跃手感
   const GRAVITY = 26;            // 重力加速度
@@ -1234,44 +1239,76 @@
       scene.add(m);
     }
 
+    // 障碍物布局：先登记断柱，再让岩石/松树随机落点避开已有碰撞体与场地边缘，
+    // 保证任意两个碰撞体之间、碰撞体与场地边界之间都留出可通行的空隙
+    // （否则单次推出的碰撞处理会让主角被夹在两块石头/树/边界之间，表现为“卡在石头边动不了”）
+    const placed = [];
+    const MIN_GAP = 0.62;      // 碰撞体之间至少留出的通道宽度
+    const EDGE_MARGIN = 0.85;  // 碰撞体到场地活动边界的余量
+    const ROCK_COL = 0.84;     // 岩石碰撞半径系数（贴近可见轮廓，避免主角陷进石缝）
+    function spotFree(x, z, r, gap) {
+      if (Math.hypot(x, z) + r + PLAYER_COL > PLAYER_R - EDGE_MARGIN) return false;
+      for (let k = 0; k < placed.length; k++) {
+        const p = placed[k], need = p.r + r + PLAYER_COL * 2 + gap;
+        const dx = x - p.x, dz = z - p.z;
+        if (dx * dx + dz * dz < need * need) return false;
+      }
+      return true;
+    }
+
+    // 断柱遗迹（固定点位先算好，供随机落点避让；模型稍后再建）
+    const pillarSpots = [[14.7, 0.42, 1.15], [13.9, 2.05, 0.85], [15.1, 3.62, 1.32], [14.0, 5.25, 0.95]];
+    const pillars = [];
+    for (let i = 0; i < pillarSpots.length; i++) {
+      const pr = pillarSpots[i][0], pa = pillarSpots[i][1], ph = pillarSpots[i][2];
+      const sc = 0.9 + rnd() * 0.32;
+      const px = Math.cos(pa) * pr, pz = Math.sin(pa) * pr;
+      pillars.push({ px, pz, sc, ph });
+      placed.push({ x: px, z: pz, r: 0.55 * sc });
+    }
+
     // 岩石（带碰撞；挡到主角时会自动变半透明）
     for (let i = 0; i < 8; i++) {
-      const a = rnd() * Math.PI * 2, r = 12.0 + rnd() * 5.0;
-      const sc = 0.7 + rnd() * 0.65;
+      let a = rnd() * Math.PI * 2, rr = 12.0 + rnd() * 5.0, sc = 0.7 + rnd() * 0.65;
+      for (let attempt = 0; attempt < 48 && !spotFree(Math.cos(a) * rr, Math.sin(a) * rr, sc * ROCK_COL, attempt < 32 ? MIN_GAP : 0.34); attempt++) {
+        a = rnd() * Math.PI * 2; rr = 12.0 + rnd() * 5.0; sc = 0.7 + rnd() * 0.65;
+      }
       const mat = MAT.rocks[i % MAT.rocks.length].clone(); mat.transparent = true;
       const m = new THREE.Mesh(GEO.rock, mat);
-      m.position.set(Math.cos(a) * r, sc * 0.24, Math.sin(a) * r);
+      m.position.set(Math.cos(a) * rr, sc * 0.24, Math.sin(a) * rr);
       m.scale.set(sc * (0.95 + rnd() * 0.3), sc * (0.56 + rnd() * 0.24), sc * (0.95 + rnd() * 0.3));
       m.rotation.set(rnd() * 0.3, rnd() * 6.28, rnd() * 0.3);
       m.castShadow = true; m.receiveShadow = true;
       scene.add(m);
-      obstacles.push({ x: m.position.x, z: m.position.z, r: sc * 0.66 });
-      fadeObjs.push({ x: m.position.x, z: m.position.z, r: sc * 1.05, mats: [mat], op: 1, last: -1 });
+      obstacles.push({ x: m.position.x, z: m.position.z, r: sc * ROCK_COL });
+      placed.push({ x: m.position.x, z: m.position.z, r: sc * ROCK_COL });
+      fadeObjs.push({ x: m.position.x, z: m.position.z, r: sc * 1.14, mats: [mat], op: 1, last: -1 });
     }
 
     // 低多边形松树（带碰撞；挡到主角时会自动变半透明）
     for (let i = 0; i < 8; i++) {
-      const a = i / 8 * Math.PI * 2 + rnd() * 0.5, r = 16.0 + rnd() * 3.0;
+      let a = i / 8 * Math.PI * 2 + rnd() * 0.5, rr = 15.6 + rnd() * 2.4, sc = 0.82 + rnd() * 0.45;
+      for (let attempt = 0; attempt < 48 && !spotFree(Math.cos(a) * rr, Math.sin(a) * rr, 0.42 * sc, attempt < 32 ? MIN_GAP : 0.34); attempt++) {
+        a = i / 8 * Math.PI * 2 + rnd() * 0.5; rr = 15.6 + rnd() * 2.4; sc = 0.82 + rnd() * 0.45;
+      }
       const g = new THREE.Group();
-      const sc = 0.82 + rnd() * 0.45;
       const mTrunk = MAT.trunk.clone(), mC1 = MAT.pine[i % 2].clone(), mC2 = MAT.pine[(i + 1) % 2].clone();
       mTrunk.transparent = mC1.transparent = mC2.transparent = true;
       const trunk = new THREE.Mesh(GEO.trunk, mTrunk); trunk.position.y = 0.75; trunk.castShadow = true; g.add(trunk);
       const c1 = new THREE.Mesh(GEO.cone1, mC1); c1.position.y = 1.9; c1.castShadow = true; g.add(c1);
       const c2 = new THREE.Mesh(GEO.cone2, mC2); c2.position.y = 2.85; c2.castShadow = true; g.add(c2);
-      g.position.set(Math.cos(a) * r, 0, Math.sin(a) * r);
+      g.position.set(Math.cos(a) * rr, 0, Math.sin(a) * rr);
       g.scale.setScalar(sc); g.rotation.y = rnd() * 6.28;
       scene.add(g);
       obstacles.push({ x: g.position.x, z: g.position.z, r: 0.42 * sc });
+      placed.push({ x: g.position.x, z: g.position.z, r: 0.42 * sc });
       fadeObjs.push({ x: g.position.x, z: g.position.z, r: sc * 1.05, mats: [mTrunk, mC1, mC2], op: 1, last: -1 });
     }
 
     // 断柱遗迹（带碰撞，挡到主角时变半透明）
-    const pillarSpots = [[14.7, 0.42, 1.15], [13.9, 2.05, 0.85], [15.1, 3.62, 1.32], [14.0, 5.25, 0.95]];
-    for (let i = 0; i < pillarSpots.length; i++) {
-      const pr = pillarSpots[i][0], pa = pillarSpots[i][1], ph = pillarSpots[i][2];
+    for (let i = 0; i < pillars.length; i++) {
+      const pv = pillars[i], px = pv.px, pz = pv.pz, sc = pv.sc, ph = pv.ph;
       const g = new THREE.Group();
-      const sc = 0.9 + rnd() * 0.32;
       const mBody = MAT.pillar.clone(); mBody.transparent = true;
       const mTop = MAT.pillarD.clone(); mTop.transparent = true;
       const body = new THREE.Mesh(GEO.pillar, mBody);
@@ -1285,11 +1322,11 @@
       band.scale.set(sc, 1, sc); band.position.y = ph * 1.2; g.add(band);
       const gl = glowSprite(0xffd18a, 1.8, 0.2);
       gl.position.y = ph * 1.2; g.add(gl);
-      g.position.set(Math.cos(pa) * pr, 0, Math.sin(pa) * pr);
+      g.position.set(px, 0, pz);
       g.rotation.y = rnd() * 6.28;
       scene.add(g);
-      obstacles.push({ x: g.position.x, z: g.position.z, r: 0.55 * sc });
-      fadeObjs.push({ x: g.position.x, z: g.position.z, r: 0.98 * sc, mats: [mBody, mTop], op: 1, last: -1 });
+      obstacles.push({ x: px, z: pz, r: 0.55 * sc });
+      fadeObjs.push({ x: px, z: pz, r: 0.98 * sc, mats: [mBody, mTop], op: 1, last: -1 });
     }
 
     // 发光水晶（部分带向上淡出的光柱）
@@ -2727,19 +2764,29 @@
   //  玩家 / 输入 / 战斗
   // ======================================================================
   function clampPlayer() {
-    pushOut(P, PLAYER_COL);
-    const r = Math.hypot(P.x, P.z);
-    if (r > PLAYER_R) { P.x *= PLAYER_R / r; P.z *= PLAYER_R / r; }
+    // 障碍物与场地边界交替求解：无论主角被击退到多深的位置，都能稳定回到合法区域，
+    // 不会出现被石头和边界来回推、停在原地动不了的情况
+    for (let it = 0; it < 3; it++) {
+      pushOut(P, PLAYER_COL);
+      const r = Math.hypot(P.x, P.z);
+      if (r > PLAYER_R) { P.x *= PLAYER_R / r; P.z *= PLAYER_R / r; }
+    }
   }
   function pushOut(o, radius) {
-    for (let i = 0; i < obstacles.length; i++) {
-      const ob = obstacles[i];
-      const dx = o.x - ob.x, dz = o.z - ob.z, min = ob.r + radius;
-      const d2 = dx * dx + dz * dz;
-      if (d2 < min * min && d2 > 1e-6) {
-        const d = Math.sqrt(d2);
+    // 多轮投影：一轮处理完所有碰撞体后若仍被挤进别的碰撞体，再来一轮（最多 4 轮）
+    for (let pass = 0; pass < 4; pass++) {
+      let hit = false;
+      for (let i = 0; i < obstacles.length; i++) {
+        const ob = obstacles[i];
+        let dx = o.x - ob.x, dz = o.z - ob.z;
+        const min = ob.r + radius, d2 = dx * dx + dz * dz;
+        if (d2 >= min * min) continue;
+        let d = Math.sqrt(d2);
+        if (d < 1e-4) { dx = 1; dz = 0; d = 1; }   // 恰好落在圆心：任选方向推出，避免死锁
         o.x = ob.x + dx / d * min; o.z = ob.z + dz / d * min;
+        hit = true;
       }
+      if (!hit) break;
     }
   }
   function heal(v) { P.hp = Math.min(S.maxHp, P.hp + v); }
@@ -3316,6 +3363,7 @@
         </div>
         <div class="btn-row"><button class="btn" type="button" data-act="start">开始游戏</button></div>
         <div class="best">${bestLine()}</div>
+        <div class="ver">版本 ${GAME_VER}</div>
         <div class="ctrl-row">
           <span class="kbd-hint"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> / 方向键 移动</span>
           <span class="kbd-hint"><kbd>空格</kbd> 跳跃（连按跳更高）</span>
@@ -3697,14 +3745,29 @@
     start: startGame, menu: backToMenu, pick: pickCard, finish: finishRun, jump: doJump, setModel: setPlayerModel,
     spawn: (kind, r) => spawnEnemy(kind, r), drop: (x, z, val, big) => dropGem(x, z, val, big), get enemyLook() { return ENEMY_LOOK; },
     get modelId() { return modelId; }, get models() { return MODELS; }, get glbMode() { return glbMode; }, get modelHolders() { return modelHolders; },
-    setTime(t) { elapsed = t; }, setHp(v) { P.hp = v; },
+    setTime(t) { elapsed = t; }, setHp(v) { P.hp = v; }, get obstacles() { return obstacles; }, get keys() { return keys; },
     get renderInfo() { return renderer && renderer.info ? { calls: renderer.info.render.calls, tris: renderer.info.render.triangles, textures: renderer.info.memory.textures, geos: renderer.info.memory.geometries } : null; }
   };
   window.__BOT__ = false;
   window.__AUTO_PICK__ = false;
   window.__TIME_SCALE__ = 1;
 
+  // 移动端浏览器（尤其是微信/Safari）的强缓存会让旧页面一直不更新：
+  // 加载后异步拉取一次线上页面源码，如果版本号与本页不同，就带时间戳参数重载一次（每个会话最多一次）
+  function checkFreshVersion() {
+    try {
+      if (location.protocol === 'file:' || /[?&]v=/.test(location.search)) return;
+      if (sessionStorage.getItem('survival3d-ver-reload')) return;
+      sessionStorage.setItem('survival3d-ver-reload', '1');
+      fetch('index.html?fresh=' + Date.now(), { cache: 'no-store' }).then((r) => r.ok ? r.text() : '').then((t) => {
+        const m = /GAME_VER = '([^']+)'/.exec(t);
+        if (m && m[1] !== GAME_VER) location.replace(location.pathname + '?v=' + Date.now() + location.hash);
+      }).catch(() => {});
+    } catch (e) {}
+  }
+
   async function boot() {
+    checkFreshVersion();
     try {
       await loadThree();
     } catch (err) {
