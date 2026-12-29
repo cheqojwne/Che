@@ -225,9 +225,14 @@
     box-shadow:0 0 0 3px rgba(255,200,87,.14),0 6px 18px rgba(0,0,0,.28);
   }
 
+  /* ---------- 右下动作按钮组 ---------- */
+  .actions{
+    position:fixed;right:max(22px,env(safe-area-inset-right));bottom:calc(46px + env(safe-area-inset-bottom));
+    z-index:5;display:flex;flex-direction:row;align-items:flex-end;gap:12px;
+  }
+
   /* ---------- 跳跃按钮 ---------- */
   .jump-btn{
-    position:fixed;right:max(22px,env(safe-area-inset-right));bottom:calc(46px + env(safe-area-inset-bottom));z-index:5;
     width:76px;height:76px;border-radius:50%;padding:0;cursor:pointer;
     display:none;flex-direction:column;align-items:center;justify-content:center;gap:1px;
     color:#2b1c00;font-weight:800;font-size:12.5px;letter-spacing:1.5px;
@@ -252,7 +257,6 @@
 
   /* ---------- 翻滚按钮 ---------- */
   .roll-btn{
-    position:fixed;right:calc(max(22px,env(safe-area-inset-right)) + 46px);bottom:calc(46px + env(safe-area-inset-bottom));z-index:5;
     width:64px;height:64px;border-radius:50%;padding:0;cursor:pointer;
     display:none;flex-direction:column;align-items:center;justify-content:center;gap:1px;
     color:#06213f;font-weight:800;font-size:12px;letter-spacing:1px;
@@ -276,7 +280,6 @@
 
   /* ---------- 大招按钮 ---------- */
   .ult-btn{
-    position:fixed;right:calc(max(22px,env(safe-area-inset-right)) + 90px);bottom:calc(46px + env(safe-area-inset-bottom));z-index:5;
     width:76px;height:76px;border-radius:50%;padding:0;cursor:pointer;
     display:none;flex-direction:column;align-items:center;justify-content:center;gap:1px;
     color:#fff;font-weight:800;font-size:12.5px;letter-spacing:1px;
@@ -395,6 +398,10 @@
     .pill{padding:4px 8px;font-size:11px}
     .bar{height:10px}
     .bar.xp{height:8px}
+    .actions{gap:10px}
+    .jump-btn{width:62px;height:62px}
+    .roll-btn{width:56px;height:56px}
+    .ult-btn{width:62px;height:62px}
   }
   /* ---------- 矮屏（手机横屏） ---------- */
   @media (max-height:470px){
@@ -422,12 +429,13 @@
     .model-chip{padding:3px 9px 3px 5px;font-size:11.5px;gap:4px}
     .model-chip svg{width:20px;height:20px}
     .model-label{font-size:11px}
-    .jump-btn{width:64px;height:64px;font-size:11.5px;bottom:calc(48px + env(safe-area-inset-bottom));right:max(16px,env(safe-area-inset-right))}
+    .actions{right:max(16px,env(safe-area-inset-right));bottom:calc(48px + env(safe-area-inset-bottom));gap:10px}
+    .jump-btn{width:64px;height:64px;font-size:11.5px}
     .jump-btn svg{width:19px;height:19px}
     .jump-btn.hot::after{top:-17px;font-size:10px}
-    .roll-btn{width:58px;height:58px;font-size:11.5px;bottom:calc(48px + env(safe-area-inset-bottom));right:calc(max(16px,env(safe-area-inset-right)) + 40px)}
+    .roll-btn{width:58px;height:58px;font-size:11.5px}
     .roll-btn svg{width:19px;height:19px}
-    .ult-btn{width:64px;height:64px;font-size:11.5px;bottom:calc(48px + env(safe-area-inset-bottom));right:calc(max(16px,env(safe-area-inset-right)) + 76px)}
+    .ult-btn{width:64px;height:64px;font-size:11.5px}
     .ult-btn .ult-ico{width:19px;height:19px}
     .ult-btn .ult-txt{font-size:11.5px}
     .ult-btn .ult-num{font-size:17px}
@@ -482,23 +490,25 @@
   </div>
 
   <div class="joy" id="joy"><i id="joyKnob"></i></div>
-  <button class="ult-btn" id="ultBtn" type="button" aria-label="大招（E）" title="大招（E）">
-    <span class="ult-cd" id="ultCd"></span>
-    <span class="ult-ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M13.2 2 4.6 13.4h5.9L9.3 22l9.9-12.6h-6.3L13.2 2z"/></svg></span>
-    <span class="ult-txt" id="ultTxt">大招</span>
-    <span class="ult-key kbd-hint">E</span>
-    <span class="ult-num" id="ultNum"></span>
-  </button>
-  <button class="jump-btn" id="jumpBtn" type="button" aria-label="跳跃（连点跳更高）" title="跳跃（连点跳更高）">
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5"/><path d="M5.5 11.5L12 5l6.5 6.5"/></svg>
-    <span>跳跃</span>
-  </button>
-  <button class="roll-btn" id="rollBtn" type="button" aria-label="翻滚（Shift），冷却 1 秒" title="翻滚（Shift，冷却 1 秒）">
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12a8 8 0 0 1 14-5.3"/><path d="M20 12a8 8 0 0 1-14 5.3"/><path d="M17 3v4h-4"/><path d="M7 21v-4h4"/></svg>
-    <span>翻滚</span>
-    <span class="roll-key kbd-hint">Shift</span>
-    <span class="roll-num" id="rollNum"></span>
-  </button>
+  <div class="actions">
+    <button class="ult-btn" id="ultBtn" type="button" aria-label="大招（E）" title="大招（E）">
+      <span class="ult-cd" id="ultCd"></span>
+      <span class="ult-ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M13.2 2 4.6 13.4h5.9L9.3 22l9.9-12.6h-6.3L13.2 2z"/></svg></span>
+      <span class="ult-txt" id="ultTxt">大招</span>
+      <span class="ult-key kbd-hint">E</span>
+      <span class="ult-num" id="ultNum"></span>
+    </button>
+    <button class="jump-btn" id="jumpBtn" type="button" aria-label="跳跃（连点跳更高）" title="跳跃（连点跳更高）">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5"/><path d="M5.5 11.5L12 5l6.5 6.5"/></svg>
+      <span>跳跃</span>
+    </button>
+    <button class="roll-btn" id="rollBtn" type="button" aria-label="翻滚（Shift），冷却 1 秒" title="翻滚（Shift，冷却 1 秒）">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12a8 8 0 0 1 14-5.3"/><path d="M20 12a8 8 0 0 1-14 5.3"/><path d="M17 3v4h-4"/><path d="M7 21v-4h4"/></svg>
+      <span>翻滚</span>
+      <span class="roll-key kbd-hint">Shift</span>
+      <span class="roll-num" id="rollNum"></span>
+    </button>
+  </div>
   <div class="toast" id="toast"></div>
   <div class="overlay hidden" id="overlay"></div>
   <div class="overlay cards hidden" id="cardsOverlay">
@@ -539,7 +549,7 @@
   const BEST_KEY = 'survival3d-best-v1';
   const MUTE_KEY = 'survival3d-mute';
   const MODEL_KEY = 'survival3d-model-v1';
-  const GAME_VER = 'v1.9';           // 发布新版本时改这里：菜单会显示，旧缓存页面也会自动检测更新
+  const GAME_VER = 'v1.10';          // 发布新版本时改这里：菜单会显示，旧缓存页面也会自动检测更新
 
   // 跳跃手感
   const GRAVITY = 26;            // 重力加速度
@@ -592,14 +602,14 @@
     bat:   { hp: 11, speed: 5.3, dmg: 5, r: 0.42, xp: 1 },
     brute: { hp: 78, speed: 2.55, dmg: 13, r: 0.92, xp: 3 },
     elite: { hp: 230, speed: 3.0, dmg: 16, r: 1.75, xp: 8 },
-    boss:  { hp: 620, speed: 2.6, dmg: 20, r: 1.62, xp: 12 }
+    boss:  { hp: 2200, speed: 2.6, dmg: 20, r: 1.62, xp: 12 }
   };
 
   // 本关头目：170 秒（约三分钟）登场；翻滚（躲避）手感
   const BOSS_AT = 170;
-  const ROLL_DUR = 0.32;          // 翻滚动作时长（秒）
+  const ROLL_DUR = 0.36;          // 翻滚动作时长（秒）
   const ROLL_CD = 1.0;            // 翻滚冷却（秒）
-  const ROLL_SPEED = 10.5;        // 翻滚期间位移速度
+  const ROLL_SPEED = 13.5;        // 翻滚期间位移速度（距离 ≈ 4.9 单位）
   const BOSS_WINDUP = 0.5;        // Boss 冲刺红色预警时长（秒）
   const BOSS_DASH = 0.55;         // Boss 冲刺冲撞时长（秒）
   const BOSS_DASH_SPEED = 13.0;    // Boss 冲刺速度
@@ -689,7 +699,7 @@
     x: 0, z: 0, yaw: 0.5, hp: 100, hurtCd: 0, fireT: 0.3, walkPhase: 0, moveBlend: 0, kick: 0,
     dustT: 0, xp: 0, level: 1, xpNext: 5, pendingLv: 0, bladePhase: 0, lookX: 0, lookY: 0,
     blinkT: 0, blinkNext: 2.5, y: 0, vy: 0, jumpsUsed: 0, jumpPressAt: -9, landK: 0,
-    rollT: 0, rollCd: 0, rollDX: 0, rollDZ: 0
+    rollT: 0, rollCd: 0, rollDX: 0, rollDZ: 0, rollFxT: 0
   };
   const ult = { cd: 0, cdMax: 0, active: 0, spin: 0, slam: null };   // 大招状态：冷却 / 少年双刀剩余秒数 / 少女砸地俯冲
   const keys = Object.create(null);
@@ -2478,7 +2488,7 @@
     bat:   { fig: 'bunny',  scale: 0.55, color: '#ffb3d1' },
     brute: { fig: 'fox',    scale: 0.80, color: '#ffb07a' },
     elite: { fig: 'fox',    scale: 0.80, color: '#ff86c0' },
-    boss:  { fig: 'boss',   scale: 2.6,  color: '#e8a92c' }
+    boss:  { fig: 'boss',   scale: 2.15, color: '#e8a92c' }
   };
 
   let E = null;
@@ -2543,7 +2553,7 @@
     const A = getEnemyAssets(), m = A.mats;
     const body = new THREE.Mesh(A.geo.lathe, m.bSkin); body.castShadow = true; g.add(body);
     orb(g, m.bCream, 0, 0.74, 0.39, 0.36, 0.42, 0.245);
-    enemyEyes(g, m.bRim, m.bIris);
+    enemyEyes(g, m.bRim, m.bIris, 0.21, 1.02, 0.46);
     enemyLimbs(g, m.bSkin, m.bLimb, m.bLimb, m.bLimb);
     // 头顶双角
     for (const sx of [-1, 1]) {
@@ -2697,7 +2707,7 @@
       speed: d.speed * (0.92 + Math.random() * 0.16),
       phase: Math.random() * 6.28, wob: Math.random() * 6.28,
       hitT: 0, orbCd: 0, dead: false, elite, boss, spawnT: 0, frost, frozen: 0,
-      baseScale: elite ? 1.9 : (boss ? ENEMY_LOOK.boss.scale : 1),
+      baseScale: elite ? 1.9 : 1,
       wingR: group.userData.wingR || null, wingL: group.userData.wingL || null,
       aura: group.userData.aura || null, bar: null, barFill: null,
       ai: 'chase', aiT: 0, dashX: 0, dashZ: 0, warn: group.userData.warnRing || null
@@ -3614,6 +3624,8 @@
       clampPlayer();
       P.yaw = Math.atan2(P.rollDX, P.rollDZ);
       P.moveBlend = 1;
+      P.rollFxT -= dt;
+      if (P.rollFxT <= 0) { P.rollFxT = 0.05; spawnBurst(P.x, 0.35, P.z, '#cfe8ff', 1, 0.7, 0.28, 0.3, 0.2); }
     } else if (moving) {
       P.x += ix * S.speed * dt;
       P.z += iz * S.speed * dt;
@@ -3826,7 +3838,7 @@
         if (e.aura) { const k = 0.9 + Math.sin(worldTime * 4) * 0.12; e.aura.scale.set(3.4 * k, 3.4 * k, 1); }
         if (e.bar) {
           e.bar.visible = true;
-          e.bar.position.set(e.x, 5.2 + Math.sin(worldTime * 2) * 0.08, e.z);
+          e.bar.position.set(e.x, 3.6 + Math.sin(worldTime * 2) * 0.08, e.z);
           e.bar.quaternion.copy(camera.quaternion);
           e.barFill.scale.x = Math.max(0.001, e.hp / e.maxHp);
         }
@@ -3937,6 +3949,7 @@
     if (window.__RUNPOSE__) { ml = window.__RUNPOSE__.blend; ph = window.__RUNPOSE__.phase; }
     const ay = P.y || 0;
     const s = Math.sin(ph);
+    const rolling = P.rollT > 0;
     playerMesh.position.set(P.x, ay, P.z);
     playerMesh.rotation.y = P.yaw;
     const isBoy = modelId === 'boy';
@@ -3948,12 +3961,14 @@
     playerRoot.rotation.x = (isBoy ? 0.17 : 0.15) * ml + (ay > 0.02 ? clamp(P.vy * 0.012, -0.1, 0.1) : 0);
     // 软体骨骼：双腿交替迈步、双臂反相摆动（左腿前 -> 右臂前）；少年外套长、腿被衣摆遮住，步幅加大更明显
     const legA = (isBoy ? 0.95 : 0.72) * ml, armA = (isBoy ? 0.95 : 0.85) * ml;
-    _SK_RX[0] = -s * legA; _SK_RX[1] = s * legA;
-    _SK_RX[2] = s * armA;  _SK_RX[3] = -s * armA;
-    _SK_RZ[0] = 0; _SK_RZ[1] = 0;
-    _SK_RZ[2] = -0.06 * ml - 0.05 * ml * Math.abs(s);
-    _SK_RZ[3] = 0.06 * ml + 0.05 * ml * Math.abs(s);
-    if (ay > 0.02) {
+    if (!rolling) {
+      _SK_RX[0] = -s * legA; _SK_RX[1] = s * legA;
+      _SK_RX[2] = s * armA;  _SK_RX[3] = -s * armA;
+      _SK_RZ[0] = 0; _SK_RZ[1] = 0;
+      _SK_RZ[2] = -0.06 * ml - 0.05 * ml * Math.abs(s);
+      _SK_RZ[3] = 0.06 * ml + 0.05 * ml * Math.abs(s);
+    }
+    if (!rolling && ay > 0.02) {
       // 腾空：前腿收起、后腿蹬直、双臂张开保持平衡
       const t = clamp(ay / 1.05, 0, 1);
       _SK_RX[0] = -0.78 * t; _SK_RX[1] = 0.45 * t;
@@ -3961,16 +3976,22 @@
       _SK_RZ[2] = -0.06 * ml - 0.42 * t;
       _SK_RZ[3] = 0.06 * ml + 0.42 * t;
     }
-    if (ult.slam && ult.slam.on) {
+    if (!rolling && ult.slam && ult.slam.on) {
       // 砸地俯冲：收腿张臂
       _SK_RX[0] = -0.9; _SK_RX[1] = 0.5;
       _SK_RX[2] = -0.65; _SK_RX[3] = -0.65;
       _SK_RZ[2] = -0.8; _SK_RZ[3] = 0.8;
-    } else if (modelId === 'boy' && ult.active > 0) {
+    } else if (!rolling && modelId === 'boy' && ult.active > 0) {
       // 大招近战双刀：双臂前伸交替挥砍
       const w = Math.sin(ult.spin * 2.2);
       _SK_RX[2] = -0.95 - w * 0.55;
       _SK_RX[3] = -0.95 + w * 0.55;
+      _SK_RZ[2] = -0.3; _SK_RZ[3] = 0.3;
+    }
+    if (rolling) {
+      // 团身：屈膝收腿、双臂抱胸
+      _SK_RX[0] = -0.85; _SK_RX[1] = -0.65;
+      _SK_RX[2] = -1.15; _SK_RX[3] = -1.15;
       _SK_RZ[2] = -0.3; _SK_RZ[3] = 0.3;
     }
     const holder = modelHolders[modelId];
@@ -3984,12 +4005,23 @@
       1 - k * 0.035 - sq * 0.14 + stretch,
       1 + k * 0.03 + sq * 0.1 - stretch * 0.5
     );
+    if (rolling) {
+      // 前滚翻：绕横轴滚一周，团身压扁并略抬离地面
+      const rt = 1 - P.rollT / ROLL_DUR;
+      const rollSq = Math.sin(rt * Math.PI);
+      playerRoot.rotation.z = 0;
+      playerRoot.rotation.y = 0;
+      playerRoot.rotation.x = rt * Math.PI * 2;
+      playerRoot.position.y = 0.14 + rollSq * 0.06;
+      playerRoot.scale.set(1.12, 0.7 - rollSq * 0.05, 1.12);
+    }
   }
 
   function applyPlayerAnim(dt) {
     if (glbMode) { applyGlbPlayerAnim(dt); return; }
     const ml = P.moveBlend, ph = P.walkPhase;
     const ay = P.y || 0;
+    const rolling = P.rollT > 0;
     playerMesh.position.set(P.x, ay, P.z);
     playerMesh.rotation.y = P.yaw;
     const bob = Math.abs(Math.sin(ph)) * 0.08 * ml + Math.sin(worldTime * 2.2) * 0.018 * (1 - ml);
@@ -4005,30 +4037,35 @@
       1 - k * 0.05 - sq * 0.18 + stretch,
       1 + k * 0.045 + sq * 0.13 - stretch * 0.55
     );
-    if (P.rollT > 0) {
-      // 翻滚：侧倾 + 压扁，四肢收拢
-      const rt = 1 - P.rollT / ROLL_DUR;
-      const squash = Math.sin(rt * Math.PI);
-      playerRoot.rotation.z = squash * 0.85;
-      playerRoot.scale.set(1.12 + squash * 0.06, 0.78 - squash * 0.06, 1.12 + squash * 0.06);
-      legL.rotation.x = 0.5; legR.rotation.x = -0.5;
-      armL.rotation.x = -0.5; armR.rotation.x = 0.5;
-    }
     const azL = armL.userData.restZ !== undefined ? armL.userData.restZ : -0.24;
     const azR = armR.userData.restZ !== undefined ? armR.userData.restZ : 0.24;
-    legL.rotation.x = Math.sin(ph) * playerRig.legSwing * ml;
-    legR.rotation.x = -Math.sin(ph) * playerRig.legSwing * ml;
-    armL.rotation.x = -Math.sin(ph) * playerRig.armSwing * ml;
-    armR.rotation.x = Math.sin(ph) * playerRig.armSwing * ml;
-    armL.rotation.z = azL - Math.sin(worldTime * 1.8) * 0.04 - ml * 0.08;
-    armR.rotation.z = azR + Math.sin(worldTime * 1.8) * 0.04 + ml * 0.08;
-    if (ay > 0.02) {
+    if (!rolling) {
+      legL.rotation.x = Math.sin(ph) * playerRig.legSwing * ml;
+      legR.rotation.x = -Math.sin(ph) * playerRig.legSwing * ml;
+      armL.rotation.x = -Math.sin(ph) * playerRig.armSwing * ml;
+      armR.rotation.x = Math.sin(ph) * playerRig.armSwing * ml;
+      armL.rotation.z = azL - Math.sin(worldTime * 1.8) * 0.04 - ml * 0.08;
+      armR.rotation.z = azR + Math.sin(worldTime * 1.8) * 0.04 + ml * 0.08;
+    }
+    if (!rolling && ay > 0.02) {
       // 腾空姿势：收腿、张臂
       const t = clamp(ay / 1.05, 0, 1);
       legL.rotation.x = -0.7 * t;
       legR.rotation.x = 0.45 * t;
       armL.rotation.x = -0.3 * t; armR.rotation.x = -0.3 * t;
       armL.rotation.z = azL - playerRig.armOut * t; armR.rotation.z = azR + playerRig.armOut * t;
+    }
+    if (rolling) {
+      // 前滚翻：绕横轴滚一周，团身压扁、收腿抱臂
+      const rt = 1 - P.rollT / ROLL_DUR;
+      const rollSq = Math.sin(rt * Math.PI);
+      playerRoot.rotation.z = 0;
+      playerRoot.rotation.x = rt * Math.PI * 2;
+      playerRoot.position.y = 0.14 + rollSq * 0.06;
+      playerRoot.scale.set(1.12, 0.7 - rollSq * 0.05, 1.12);
+      legL.rotation.x = -0.85; legR.rotation.x = -0.65;
+      armL.rotation.x = -1.15; armR.rotation.x = -1.15;
+      armL.rotation.z = azL - 0.3; armR.rotation.z = azR + 0.3;
     }
     // 衣摆 / 马尾：走路摆动、跳跃时随速度飘动
     const flop = clamp(-P.vy * 0.055, -0.32, 0.5);
@@ -4276,7 +4313,7 @@
     P.xp = 0; P.level = 1; P.xpNext = 5; P.pendingLv = 0; P.bladePhase = 0;
     P.lookX = 0; P.lookY = 0; P.blinkT = 0; P.blinkNext = 2.5;
     P.y = 0; P.vy = 0; P.jumpsUsed = 0; P.jumpPressAt = -9; P.landK = 0;
-    P.rollT = 0; P.rollCd = 0; P.rollDX = 0; P.rollDZ = 0;
+    P.rollT = 0; P.rollCd = 0; P.rollDX = 0; P.rollDZ = 0; P.rollFxT = 0;
     bossSpawned = false;
     setJumpBtnHot(false);
     ult.cd = 0; ult.cdMax = 0; ult.active = 0; ult.spin = 0; ult.slam = null;
@@ -5235,6 +5272,7 @@
     setUltCd(v) { ult.cd = v; ult.cdMax = Math.max(v, ult.cdMax || v); },
     spawn: (kind, r) => spawnEnemy(kind, r), drop: (x, z, val, big) => dropGem(x, z, val, big), get enemyLook() { return ENEMY_LOOK; },
     get modelId() { return modelId; }, get models() { return MODELS; }, get glbMode() { return glbMode; }, get modelHolders() { return modelHolders; },
+    get playerRoot() { return playerRoot; }, get playerMesh() { return playerMesh; },
     setTime(t) { elapsed = t; }, setHp(v) { P.hp = v; }, get obstacles() { return obstacles; }, get keys() { return keys; },
     get renderInfo() { return renderer && renderer.info ? { calls: renderer.info.render.calls, tris: renderer.info.render.triangles, textures: renderer.info.memory.textures, geos: renderer.info.memory.geometries } : null; }
   };
