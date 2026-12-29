@@ -507,7 +507,7 @@
   const BEST_KEY = 'survival3d-best-v1';
   const MUTE_KEY = 'survival3d-mute';
   const MODEL_KEY = 'survival3d-model-v1';
-  const GAME_VER = 'v1.7';           // 发布新版本时改这里：菜单会显示，旧缓存页面也会自动检测更新
+  const GAME_VER = 'v1.8';           // 发布新版本时改这里：菜单会显示，旧缓存页面也会自动检测更新
 
   // 跳跃手感
   const GRAVITY = 26;            // 重力加速度
@@ -891,10 +891,10 @@
     const g = c.getContext('2d'), R = S / 2;
     // 底色：中心偏亮、边缘偏深，形成场地聚光感
     const base = g.createRadialGradient(R, R, R * 0.05, R, R, R);
-    base.addColorStop(0, '#408972');      // v1.1 美术宪法：草地整体饱和 -10%
-    base.addColorStop(0.45, '#337863');
-    base.addColorStop(0.8, '#296856');
-    base.addColorStop(1, '#1f4f44');
+    base.addColorStop(0, '#3F7664');      // v1.2 美术宪法：草地再压一档（饱和 -6%、明度 -4%）
+    base.addColorStop(0.45, '#316555');
+    base.addColorStop(0.8, '#275648');
+    base.addColorStop(1, '#1C3E36');
     g.fillStyle = base; g.fillRect(0, 0, S, S);
     // 大块深浅草色斑驳
     for (let i = 0; i < 240; i++) {
@@ -902,7 +902,7 @@
       const x = R + Math.cos(a) * r, y = R + Math.sin(a) * r, rad = 26 + Math.random() * 120;
       const light = Math.random() < 0.5;
       const gr = g.createRadialGradient(x, y, 0, x, y, rad);
-      gr.addColorStop(0, light ? 'rgba(109,193,156,0.15)' : 'rgba(12,52,45,0.18)');
+      gr.addColorStop(0, light ? 'rgba(102,180,145,0.15)' : 'rgba(12,52,45,0.18)');
       gr.addColorStop(1, 'rgba(0,0,0,0)');
       g.fillStyle = gr; g.beginPath(); g.arc(x, y, rad, 0, Math.PI * 2); g.fill();
     }
@@ -912,7 +912,7 @@
       const x = R + Math.cos(a) * r, y = R + Math.sin(a) * r;
       const len = 4 + Math.random() * 9, ang = Math.random() * Math.PI * 2;
       const t = Math.random();
-      g.strokeStyle = t < 0.4 ? 'rgba(130,226,180,0.26)' : t < 0.8 ? 'rgba(19,69,58,0.34)' : 'rgba(172,238,200,0.17)';
+      g.strokeStyle = t < 0.4 ? 'rgba(115,216,167,0.26)' : t < 0.8 ? 'rgba(19,69,58,0.34)' : 'rgba(155,230,187,0.17)';
       g.lineWidth = 1 + Math.random() * 1.1;
       g.beginPath(); g.moveTo(x, y); g.lineTo(x + Math.cos(ang) * len, y + Math.sin(ang) * len * 0.6); g.stroke();
     }
@@ -1274,8 +1274,8 @@
     MAT.trunk = lam(0x5a3d2e);
     MAT.pine = [lam(0x21574c), lam(0x2c6a5c)];
     MAT.crystals = [bas(0x7be8ff), bas(0xff8ad8), bas(0xffe08a), bas(0x9d8cff)];
-    MAT.tuft = [lam(0x5ca57c), lam(0x4a916f), lam(0x70bc8d)];   // 草簇随草地整体饱和 -10%
-    MAT.stem = lam(0x438668);
+    MAT.tuft = [lam(0x598e70), lam(0x497e64), lam(0x62ab7e)];   // 草簇随草地 v1.2 再压一档
+    MAT.stem = lam(0x42735d);
     MAT.flowers = [bas(0xffe08a), bas(0xff9fc4), bas(0xa9e8ff), bas(0xfff3e0)];
     MAT.pebble = [lam(0x8a84a8), lam(0x746f92)];
 
