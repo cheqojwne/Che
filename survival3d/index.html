@@ -66,6 +66,11 @@
     background:rgba(8,10,26,.6);border:1px solid var(--line);backdrop-filter:blur(6px);
   }
   .pill b{color:#fff;margin-left:5px;font-weight:600;font-variant-numeric:tabular-nums}
+  .pill.day{transition:background .5s,border-color .5s}
+  .pill.day b{color:#ffe1a6}
+  .pill.day.night b{color:#b9c6ff}
+  .pill.day.rain{background:rgba(14,30,64,.74);border-color:rgba(140,190,255,.5)}
+  .pill.day.rain b{color:#a8d8ff}
   .hud-btns{display:flex;gap:6px}
   .icon-btn{
     pointer-events:auto;width:38px;height:38px;padding:0;border-radius:12px;cursor:pointer;
@@ -405,6 +410,7 @@
       <div class="hud-right">
         <div class="pills">
           <span class="pill">时间<b id="timeText">00:00</b></span>
+          <span class="pill day" id="dayPill"><span id="dayName">清晨</span><b id="dayText">06:00</b></span>
           <span class="pill">等级<b id="lvlText">1</b></span>
           <span class="pill">击杀<b id="killText">0</b></span>
         </div>
@@ -484,7 +490,7 @@
   const BEST_KEY = 'survival3d-best-v1';
   const MUTE_KEY = 'survival3d-mute';
   const MODEL_KEY = 'survival3d-model-v1';
-  const GAME_VER = 'v1.5';           // 发布新版本时改这里：菜单会显示，旧缓存页面也会自动检测更新
+  const GAME_VER = 'v1.6';           // 发布新版本时改这里：菜单会显示，旧缓存页面也会自动检测更新
 
   // 跳跃手感
   const GRAVITY = 26;            // 重力加速度
@@ -503,6 +509,14 @@
   const PICKUP_LIFE = 26;          // 道具存在秒数（最后 4 秒闪烁消失）
   const PICKUP_RATE = { magnet: 0.5 };
   const PICKUP_EVERY = [15, 22];   // 道具刷新间隔区间（秒）
+
+  // 昼夜与天气：现实 180 秒 = 游戏一整天（清晨 06:00 出发 → 正午 → 黄昏 → 夜晚 → 次日清晨）
+  const DAY_LEN = 180;             // 一整天现实秒数（正好等于通关时长，一局走完一昼夜）
+  const MENU_DAY_LEN = 240;        // 主页待机时一整天现实秒数（慢慢转，能看到日落和夜雨）
+  const NIGHT_START = 0.56;        // dayT 到达这里入夜（约 19:26），同时掷一次「今晚是否下雨」
+  const NIGHT_END = 0.935;         // dayT 到这里天亮（约 04:26），雨随之停
+  const RAIN_CHANCE = 0.65;        // 夜晚下雨概率
+  const RAIN_UP = 3.5, RAIN_DOWN = 4.5;  // 雨势渐起 / 渐停的秒数
 
   // 触屏设备判断（用于文案、性能和摇杆）
   const IS_TOUCH = (() => {
@@ -567,6 +581,7 @@
   const hurtFx = $('hurtFx');
   const hpFill = $('hpFill'), hpText = $('hpText');
   const timeText = $('timeText'), lvlText = $('lvlText'), killText = $('killText');
+  const dayPill = $('dayPill'), dayName = $('dayName'), dayText = $('dayText');
   const xpFill = $('xpFill'), xpText = $('xpText'), lvlChip = $('lvlChip');
   const pauseBtn = $('pauseBtn'), muteBtn = $('muteBtn'), jumpBtn = $('jumpBtn');
   const ultBtn = $('ultBtn'), ultCdEl = $('ultCd'), ultTxtEl = $('ultTxt'), ultNumEl = $('ultNum'), freezeFx = $('freezeFx');
@@ -599,6 +614,15 @@
   let toastTimer = 0, hudCache = {}, rotateDismissed = false, last = 0;
   let freezeT = 0, freezeFlash = 0, pickupTimer = 12;
   let worldTime = 0;
+
+  // 昼夜 / 天气 / 后期插件状态
+  let dayT = 0;                      // 0=清晨06:00 0.25=正午 0.5=黄昏 0.75=午夜
+  let hemiLight = null, ambLight = null, sunHalo = null, sunCore = null, playerLight = null;
+  const sunDirV = { x: 0, y: 1, z: 0 }, moonDirV = { x: 0, y: 1, z: 0 };
+  const lightOff = { x: -9, y: 16, z: 7 };
+  const weather = { rain: 0, target: 0, wet: 0, rolled: false, flash: 0, pulseAt: -1, pulseAmt: 0, nextFlash: 7, state: 'clear', announced: false, force: false };
+  let rainFX = null;                 // GPU 雨丝 / 地面涟漪 / 积水湿膜
+  const post = { loading: false, ok: false, failed: false, mono: false, composer: null, bloomPass: null, weatherPass: null };
 
   const P = {
     x: 0, z: 0, yaw: 0.5, hp: 100, hurtCd: 0, fireT: 0.3, walkPhase: 0, moveBlend: 0, kick: 0,
@@ -654,6 +678,61 @@
         o.start(t); o.stop(t + dur + 0.03);
       } catch (e) {}
     }
+    // ---- 雨声环境音（白噪声 → 滤波 → 循环淡入淡出）与雷声 ----
+    let noiseBuf = null, rainSrc = null, rainGain = null, lastRainV = 0;
+    function makeNoise(c) {
+      if (noiseBuf) return noiseBuf;
+      const len = Math.floor(c.sampleRate * 2.2);
+      const buf = c.createBuffer(1, len, c.sampleRate);
+      const d = buf.getChannelData(0);
+      let b0 = 0, b1 = 0, b2 = 0;
+      for (let i = 0; i < len; i++) {
+        const w = Math.random() * 2 - 1;
+        b0 = 0.99765 * b0 + w * 0.0990460; b1 = 0.96300 * b1 + w * 0.2965164; b2 = 0.57000 * b2 + w * 1.0526913;
+        d[i] = (b0 + b1 + b2 + w * 0.1848) * 0.22;
+      }
+      noiseBuf = buf; return buf;
+    }
+    function rainLevel(v) {
+      lastRainV = v;
+      if (v <= 0.001) {
+        if (rainSrc) { try { rainSrc.stop(); } catch (e) {} rainSrc = null; rainGain = null; }
+        return;
+      }
+      const c = ac(); if (!c) return;
+      try {
+        if (!rainSrc) {
+          rainSrc = c.createBufferSource(); rainSrc.buffer = makeNoise(c); rainSrc.loop = true;
+          const hp = c.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 480;
+          const lp = c.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 5200;
+          const hs = c.createBiquadFilter(); hs.type = 'highshelf'; hs.frequency.value = 2600; hs.gain.value = 4;
+          rainGain = c.createGain(); rainGain.gain.value = 0;
+          rainSrc.connect(hp); hp.connect(lp); lp.connect(hs); hs.connect(rainGain); rainGain.connect(c.destination);
+          rainSrc.start();
+        }
+        const tt = c.currentTime, g = muted ? 0 : Math.min(0.24, 0.2 * v * v);
+        rainGain.gain.cancelScheduledValues(tt);
+        rainGain.gain.setTargetAtTime(g, tt, 0.25);
+      } catch (e) {}
+    }
+    function thunderSfx(delay) {
+      if (muted) return;
+      const c = ac(); if (!c) return;
+      try {
+        const t0 = c.currentTime + (delay || 0.2);
+        const src = c.createBufferSource(); src.buffer = makeNoise(c);
+        const lp = c.createBiquadFilter(); lp.type = 'lowpass';
+        lp.frequency.setValueAtTime(520, t0); lp.frequency.exponentialRampToValueAtTime(70, t0 + 2.6);
+        const g = c.createGain();
+        g.gain.setValueAtTime(0.0001, t0);
+        g.gain.linearRampToValueAtTime(0.62, t0 + 0.06);
+        g.gain.exponentialRampToValueAtTime(0.24, t0 + 0.35);
+        g.gain.exponentialRampToValueAtTime(0.0001, t0 + 3.1);
+        src.connect(lp); lp.connect(g); g.connect(c.destination);
+        src.start(t0); src.stop(t0 + 3.3);
+        tone(64, 34, 1.5, 'sine', 0.09, delay || 0.2);
+      } catch (e) {}
+    }
     return {
       unlock() { ac(); },
       shoot() { tone(760, 420, 0.08, 'triangle', 0.028, 0); },
@@ -675,9 +754,12 @@
       magnet() { [420, 620, 900, 1320].forEach((f, i) => tone(f, f * 1.18, 0.09, 'sine', 0.045, i * 0.055)); },
       freeze() { [1500, 1120, 840, 560].forEach((f, i) => tone(f, f * 0.86, 0.12, 'triangle', 0.045, i * 0.05)); tone(2300, 1700, 0.34, 'sine', 0.024, 0.02); },
       ultReady() { tone(880, 880, 0.07, 'sine', 0.026, 0); tone(1320, 1320, 0.11, 'sine', 0.026, 0.07); },
+      setRain(v) { try { rainLevel(v); } catch (e) {} },
+      thunder(delay) { thunderSfx(delay); },
       toggle() {
         muted = !muted;
         try { localStorage.setItem(MUTE_KEY, muted ? '1' : '0'); } catch (e) {}
+        try { rainLevel(lastRainV); } catch (e) {}
         return muted;
       },
       get muted() { return muted; }
@@ -1296,7 +1378,7 @@
   }
 
   function buildWorld() {
-    // ---------- 天空穹顶（黄昏渐变 + 落日辉光 + 闪烁星点 + 晚霞） ----------
+    // ---------- 天空穹顶（昼夜渐变 + 日月辉光 + 闪烁星点 + 晚霞 + 雨天厚云 + 闪电） ----------
     skyMat = new THREE.ShaderMaterial({
       side: THREE.BackSide, depthWrite: false, fog: false,
       uniforms: {
@@ -1304,14 +1386,19 @@
         cMid: { value: new THREE.Color(0xb55d88) },
         cBot: { value: new THREE.Color(0x6f4f93) },
         cSun: { value: new THREE.Color(0xffb070) },
+        cloudCol: { value: new THREE.Color(0xffc0a0) },
         sunDir: { value: new THREE.Vector3(-0.42, 0.16, -0.89).normalize() },
-        time: { value: 0 }
+        time: { value: 0 },
+        starAmt: { value: 0.6 },
+        cloudAmt: { value: 0.6 },
+        overcast: { value: 0 },
+        flash: { value: 0 }
       },
       vertexShader: 'varying vec3 vDir; void main(){ vDir = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
       fragmentShader: [
         'varying vec3 vDir;',
-        'uniform vec3 cTop, cMid, cBot, cSun, sunDir;',
-        'uniform float time;',
+        'uniform vec3 cTop, cMid, cBot, cSun, cloudCol, sunDir;',
+        'uniform float time, starAmt, cloudAmt, overcast, flash;',
         'float hash(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }',
         'float noise(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);',
         '  return mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), f.x), mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), f.x), f.y); }',
@@ -1320,16 +1407,21 @@
         '  vec3 c = mix(cBot, cMid, smoothstep(-0.05, 0.20, h));',
         '  c = mix(c, cTop, smoothstep(0.15, 0.78, h));',
         '  float sd = max(dot(d, normalize(sunDir)), 0.0);',
-        '  c += cSun * (pow(sd, 5.0) * 0.30 + pow(sd, 42.0) * 0.42);',
+        '  c += cSun * (pow(sd, 5.0) * 0.30 + pow(sd, 42.0) * 0.42) * (1.0 - overcast * 0.85);',
         '  vec2 sp = d.xz / max(0.18, 0.6 + h) * 42.0;',
         '  vec2 id = floor(sp); vec2 f = fract(sp) - 0.5;',
         '  float rn = hash(id);',
         '  float star = smoothstep(0.12, 0.0, length(f + (vec2(hash(id + 3.1), hash(id + 7.7)) - 0.5) * 0.55));',
         '  star *= step(0.90, rn) * (0.5 + 0.5 * sin(time * 1.8 + rn * 63.0));',
-        '  c += vec3(0.85, 0.9, 1.0) * star * smoothstep(0.10, 0.45, h) * 0.85;',
+        '  c += vec3(0.85, 0.9, 1.0) * star * smoothstep(0.10, 0.45, h) * 0.85 * starAmt * (1.0 - overcast * 0.92);',
         '  float cl = noise(vec2(atan(d.z, d.x) * 1.6 + time * 0.012, d.y * 5.0));',
         '  float band = smoothstep(0.02, 0.16, h) * smoothstep(0.52, 0.18, h);',
-        '  c += vec3(1.0, 0.66, 0.55) * smoothstep(0.55, 0.92, cl) * band * 0.14;',
+        '  c += cloudCol * smoothstep(0.55, 0.92, cl) * band * 0.22 * cloudAmt;',
+        '  float ov = noise(vec2(atan(d.z, d.x) * 2.1 - time * 0.02, d.y * 3.2 + time * 0.008));',
+        '  float ov2 = noise(vec2(atan(d.z, d.x) * 4.6 + time * 0.03, d.y * 6.4 - time * 0.01));',
+        '  float roll = smoothstep(-0.02, 0.30, h) * (0.42 + 0.36 * ov + 0.22 * ov2);',
+        '  c = mix(c, cloudCol, clamp(overcast * roll, 0.0, 0.92));',
+        '  c += vec3(0.72, 0.80, 1.0) * flash * (0.22 + 0.34 * ov) * smoothstep(-0.05, 0.45, h);',
         '  gl_FragColor = vec4(c, 1.0);',
         '}'
       ].join('\n')
@@ -1338,11 +1430,11 @@
     sky.renderOrder = -10;
     scene.add(sky);
 
-    // 落日（与天空着色器的暖光对齐，关闭雾避免被雾色吞掉）
+    // 太阳 / 月亮（同一对精灵：白天是暖色骄阳，黄昏落日，夜里切换成冷色明月，关闭雾避免被雾色吞掉）
     const sunDir = new THREE.Vector3(-0.42, 0.145, -0.89).normalize();
-    const sunHalo = glowSprite(0xff8e52, 34, 0.26);
+    sunHalo = glowSprite(0xff8e52, 34, 0.26);
     sunHalo.position.copy(sunDir).multiplyScalar(100); sunHalo.material.fog = false; scene.add(sunHalo);
-    const sunCore = glowSprite(0xfff2c8, 9, 0.9);
+    sunCore = glowSprite(0xfff2c8, 9, 0.9);
     sunCore.position.copy(sunDir).multiplyScalar(100); sunCore.material.fog = false; scene.add(sunCore);
 
     // 外层水面（波纹贴图缓慢流动）
@@ -1594,6 +1686,8 @@
       blending: THREE.AdditiveBlending, depthWrite: false, sizeAttenuation: true
     }));
     scene.add(motes);
+
+    buildRainFX();
   }
 
   // ======================================================================
@@ -3364,6 +3458,7 @@
 
   function updatePlaying(dt) {
     elapsed += dt;
+    dayT += dt / DAY_LEN; if (dayT >= 1) dayT -= 1;   // 一局 = 一昼夜
     P.hurtCd = Math.max(0, P.hurtCd - dt);
     P.fireT -= dt;
     P.kick = Math.max(0, P.kick - dt * 6.5);
@@ -3759,6 +3854,7 @@
   }
 
   function updateMenu(dt) {
+    dayT += dt / MENU_DAY_LEN; if (dayT >= 1) dayT -= 1;   // 主页也在慢慢走一天
     P.x = 0; P.z = 0; P.y = 0; P.vy = 0; P.jumpsUsed = 0; P.landK = 0;
     const targetYaw = 0.42 + Math.sin(worldTime * 0.32) * 0.55;
     let dy = ((targetYaw - P.yaw + Math.PI * 3) % (Math.PI * 2)) - Math.PI;
@@ -3818,10 +3914,11 @@
     updateOcclusion(dt);
     // 阳光跟随玩家，保证阴影清晰
     if (sun) {
-      sun.position.set(P.x - 9, 16, P.z + 7);
+      sun.position.set(P.x + lightOff.x, lightOff.y, P.z + lightOff.z);
       sun.target.position.set(P.x, 0, P.z);
       sun.target.updateMatrixWorld();
     }
+    if (playerLight) playerLight.position.set(P.x, 2.7, P.z + 0.4);
   }
 
   // ======================================================================
@@ -3878,7 +3975,7 @@
       `<div class="panel menu-panel">
         <div class="kicker">3D · 轻肉鸽生存</div>
         <h1>荒原<span>幸存者</span><em>3D</em></h1>
-        <p class="lead">挑一位主角，在黄昏荒原上<b>自动攻击</b>涌来的怪物。收集经验、升级祝福，撑过 <b>3 分钟</b> 就能通关！路上会随机刷新 <b>磁铁</b> 与 <b>冰冻石</b>，按 <b>E</b> 释放大招！</p>
+        <p class="lead">挑一位主角，在荒原上<b>自动攻击</b>涌来的怪物。天色会从<b>清晨</b>一路走到<b>深夜</b>，入夜后有概率下起<b>夜雨</b>；路上随机刷新 <b>磁铁</b> 与 <b>冰冻石</b>，按 <b>E</b> 释放大招，撑过 <b>3 分钟</b> 就能通关！</p>
         <div class="model-pick">
           <div class="model-label"><b>选择主角（攻击方式不同）</b><span id="modelDesc">${cur.desc}</span></div>
           <div class="model-row" id="modelRow">
@@ -3948,6 +4045,12 @@
     setBoyBlades(false);
     freezeT = 0; freezeFlash = 0;
     pickupTimer = 9 + Math.random() * 4;
+    dayT = 0;   // 每局从清晨出发
+    weather.rain = 0; weather.target = 0; weather.wet = 0; weather.rolled = false;
+    weather.flash = 0; weather.pulseAt = -1; weather.pulseAmt = 0; weather.nextFlash = 7;
+    weather.state = 'clear'; weather.announced = false; weather.force = false;
+    lastRainSfx = 0; SFX.setRain(0);
+    updateSky(0);
     for (let i = 0; i < pickups.length; i++) { pickups[i].active = false; pickups[i].mesh.visible = false; }
     for (let i = 0; i < enemies.length; i++) {
       const e = enemies[i];
@@ -4033,6 +4136,12 @@
     if (hpT !== hudCache.hpT) { hpText.textContent = hpT; hudCache.hpT = hpT; }
     const tT = fmt(Math.floor(elapsed));
     if (tT !== hudCache.t) { timeText.textContent = tT; hudCache.t = tT; }
+    const ph = phaseLabel(), rn = weather.rain > 0.03;
+    const dLabel = rn ? '夜雨' : ph, dClock = dayClock();
+    const dCls = 'pill day' + (rn ? ' rain' : (ph === '夜晚' ? ' night' : ''));
+    if (dLabel !== hudCache.dL) { dayName.textContent = dLabel; hudCache.dL = dLabel; }
+    if (dClock !== hudCache.dC) { dayText.textContent = dClock; hudCache.dC = dClock; }
+    if (dCls !== hudCache.dCls) { dayPill.className = dCls; hudCache.dCls = dCls; }
     if (P.level !== hudCache.lv) { lvlText.textContent = P.level; lvlChip.textContent = 'Lv.' + P.level; hudCache.lv = P.level; }
     if (kills !== hudCache.k) { killText.textContent = kills; hudCache.k = kills; }
     const xpW = Math.round(clamp(P.xp / P.xpNext, 0, 1) * 100);
@@ -4113,6 +4222,7 @@
     camera.updateProjectionMatrix();
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, IS_TOUCH ? 1.75 : 2));
     renderer.setSize(w, h);
+    resizePost(w, h);
     updateRotateHint();
   }
 
@@ -4197,6 +4307,550 @@
   }
 
   // ======================================================================
+  //  昼夜循环 + 天气系统（清晨 → 正午 → 黄昏 → 夜晚；入夜概率下雨 + 闪电）
+  //  · 天色 / 雾 / 灯光 / 地面材质逐帧插值，太阳落下后切换为明月
+  //  · 下雨 = 后期插件管线（EffectComposer + UnrealBloomPass + 自定义雨幕 ShaderPass）
+  //         + GPU 实例化雨丝 + 地面涟漪 + 程序化积水反光
+  // ======================================================================
+  const DAY_KEYS = [
+    { t: 0.000, top: 0x28336e, mid: 0xf08a6a, bot: 0x8a5f96, sun: 0xffb36e, fog: 0x8a6296, light: 0xffb182, li: 0.72, hs: 0xffc4a2, hg: 0x33396e, hi: 0.62, amb: 0x9a86d0, ai: 0.24, grd: 0xffd2bd, wat: 0xe0c2e6, star: 0.30, cloudCol: 0xffb48e, cloudAmt: 0.60, glow: 0xffb36e, bloom: 0.42 },
+    { t: 0.060, top: 0x4a7cc4, mid: 0xbcd4e8, bot: 0xf6d2ae, sun: 0xffdca0, fog: 0xc2c4da, light: 0xffd9a8, li: 0.82, hs: 0xf2e6d8, hg: 0x4a4e50, hi: 0.56, amb: 0xb0a8d0, ai: 0.18, grd: 0xfff1de, wat: 0xb9cde6, star: 0.04, cloudCol: 0xffd8b0, cloudAmt: 0.65, glow: 0xffdca0, bloom: 0.24 },
+    { t: 0.160, top: 0x4482d4, mid: 0xa8cdea, bot: 0xe2ead8, sun: 0xfff2d6, fog: 0xb8c8dc, light: 0xfff0d4, li: 0.92, hs: 0xece9e0, hg: 0x5a6a52, hi: 0.60, amb: 0xc0c8de, ai: 0.17, grd: 0xfaf3e2, wat: 0xa6c2de, star: 0.00, cloudCol: 0xfbf6ec, cloudAmt: 0.75, glow: 0xfff2d6, bloom: 0.18 },
+    { t: 0.250, top: 0x4080dc, mid: 0xa4c8ee, bot: 0xe4ecdc, sun: 0xfff6e2, fog: 0xb6c8de, light: 0xfff2d8, li: 0.98, hs: 0xecebe2, hg: 0x5f7054, hi: 0.62, amb: 0xc8cee0, ai: 0.17, grd: 0xfbf4e4, wat: 0xa0bcda, star: 0.00, cloudCol: 0xfdf8f0, cloudAmt: 0.80, glow: 0xfff6e2, bloom: 0.14 },
+    { t: 0.360, top: 0x4c7cc8, mid: 0xb8c6dc, bot: 0xf2dcbc, sun: 0xffe6b8, fog: 0xc4bcce, light: 0xffe8c0, li: 0.96, hs: 0xf0e2d2, hg: 0x58644e, hi: 0.60, amb: 0xccc2de, ai: 0.18, grd: 0xfff2e0, wat: 0xb0b8da, star: 0.00, cloudCol: 0xffe6c4, cloudAmt: 0.70, glow: 0xffe6b8, bloom: 0.22 },
+    { t: 0.500, top: 0x121a4e, mid: 0xb55d88, bot: 0x6f4f93, sun: 0xffb070, fog: 0x744e97, light: 0xffd6a6, li: 1.02, hs: 0xffd4b2, hg: 0x2c3a6e, hi: 0.70, amb: 0x8a7fd0, ai: 0.22, grd: 0xffe0d2, wat: 0xb9a0d8, star: 0.52, cloudCol: 0xff9a90, cloudAmt: 0.60, glow: 0xffb070, bloom: 0.46 },
+    { t: 0.575, top: 0x0c143c, mid: 0x603c7c, bot: 0x3c3062, sun: 0xff7e52, fog: 0x443a6c, light: 0xffa27a, li: 0.66, hs: 0x8a6aa8, hg: 0x1a1f44, hi: 0.52, amb: 0x5c5aa8, ai: 0.22, grd: 0xd0bcdc, wat: 0x8a7cc0, star: 0.95, cloudCol: 0xb06a8e, cloudAmt: 0.45, glow: 0xff7e52, bloom: 0.55 },
+    { t: 0.660, top: 0x0a1434, mid: 0x1c2e62, bot: 0x24366c, sun: 0xa8c0ff, fog: 0x1a2750, light: 0xa8c0ff, li: 0.78, hs: 0x5a6fae, hg: 0x1c2440, hi: 0.60, amb: 0x5c6cb8, ai: 0.26, grd: 0xb4bce8, wat: 0x6a7cc0, star: 0.95, cloudCol: 0x2e4276, cloudAmt: 0.24, glow: 0xb4c8ff, bloom: 0.62 },
+    { t: 0.760, top: 0x081030, mid: 0x16265a, bot: 0x1e3062, sun: 0xa4bcff, fog: 0x16224a, light: 0xa4bcff, li: 0.74, hs: 0x566aa8, hg: 0x18203c, hi: 0.58, amb: 0x5868b4, ai: 0.26, grd: 0xb0b8e6, wat: 0x6274ba, star: 1.00, cloudCol: 0x243466, cloudAmt: 0.22, glow: 0xb0c6ff, bloom: 0.64 },
+    { t: 0.900, top: 0x0c1a3e, mid: 0x263468, bot: 0x303c6e, sun: 0xa8baff, fog: 0x1e2a54, light: 0xa8baff, li: 0.66, hs: 0x5a6ca6, hg: 0x1a2240, hi: 0.56, amb: 0x5e6cb4, ai: 0.25, grd: 0xb4bae4, wat: 0x6a78bc, star: 0.80, cloudCol: 0x3a4278, cloudAmt: 0.30, glow: 0xbfc8ff, bloom: 0.56 },
+    { t: 1.000, top: 0x28336e, mid: 0xf08a6a, bot: 0x8a5f96, sun: 0xffb36e, fog: 0x8a6296, light: 0xffb182, li: 0.72, hs: 0xffc4a2, hg: 0x33396e, hi: 0.62, amb: 0x9a86d0, ai: 0.24, grd: 0xffd2bd, wat: 0xe0c2e6, star: 0.30, cloudCol: 0xffb48e, cloudAmt: 0.60, glow: 0xffb36e, bloom: 0.42 }
+  ];
+  const DAY_CKEYS = ['top', 'mid', 'bot', 'sun', 'fog', 'light', 'hs', 'hg', 'amb', 'grd', 'wat', 'cloudCol', 'glow'];
+  const DAY_NKEYS = ['li', 'hi', 'ai', 'star', 'cloudAmt', 'bloom'];
+  const STORM = { top: 0x070b1c, mid: 0x16203a, bot: 0x202b46, fog: 0x1a2338, cloud: 0x232c44 };
+  const PAL = { inited: false };
+  let _wA = null, _wB = null;
+  function initPal() {
+    if (PAL.inited) return;
+    for (let i = 0; i < DAY_CKEYS.length; i++) PAL[DAY_CKEYS[i]] = new THREE.Color();
+    _wA = new THREE.Color(); _wB = new THREE.Color();
+    PAL.inited = true;
+  }
+  let lastRainSfx = -1;
+
+  function sampleDay(t, out) {
+    let i = 0;
+    const n = DAY_KEYS.length;
+    while (i < n - 2 && t >= DAY_KEYS[i + 1].t) i++;
+    const a = DAY_KEYS[i], b = DAY_KEYS[i + 1];
+    let k = clamp((t - a.t) / Math.max(1e-5, b.t - a.t), 0, 1);
+    k = k * k * (3 - 2 * k);
+    for (let c = 0; c < DAY_CKEYS.length; c++) {
+      const key = DAY_CKEYS[c];
+      _wA.setHex(a[key]); _wB.setHex(b[key]);
+      out[key].copy(_wA).lerp(_wB, k);
+    }
+    for (let c = 0; c < DAY_NKEYS.length; c++) {
+      const key = DAY_NKEYS[c];
+      out[key] = a[key] + (b[key] - a[key]) * k;
+    }
+    return out;
+  }
+
+  function dayHour() { return (6 + dayT * 24) % 24; }
+  function phaseLabel() {
+    const h = dayHour();
+    if (h < 5) return '夜晚';
+    if (h < 8) return '清晨';
+    if (h < 11) return '上午';
+    if (h < 14) return '正午';
+    if (h < 17) return '午后';
+    if (h < 19.5) return '黄昏';
+    return '夜晚';
+  }
+  function dayClock() {
+    const h = dayHour(), hh = Math.floor(h), mm = Math.floor((h - hh) * 60);
+    return (hh < 10 ? '0' : '') + hh + ':' + (mm < 10 ? '0' : '') + mm;
+  }
+
+  // ---------- 后期插件：繁花（UnrealBloom）+ 雨天镜头 ShaderPass ----------
+  const WEATHER_SHADER = {
+    uniforms: {
+      tDiffuse: { value: null },
+      uTime: { value: 0 }, uRain: { value: 0 }, uFlash: { value: 0 }, uNight: { value: 0 }, uAspect: { value: 1.6 }
+    },
+    vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+    fragmentShader: `
+      uniform sampler2D tDiffuse;
+      uniform float uTime, uRain, uFlash, uNight, uAspect;
+      varying vec2 vUv;
+      float hash(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+      float noise(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
+        return mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), f.x), mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), f.x), f.y); }
+      // 镜头玻璃上的水珠：沿重力缓慢下滑，轻微折射画面
+      void droplets(vec2 uv, float t, out vec2 off, out float mask) {
+        off = vec2(0.0); mask = 0.0;
+        vec2 st = vec2(uv.x * uAspect, uv.y);
+        for (int k = 0; k < 2; k++) {
+          float sc = k == 0 ? 13.0 : 21.0;
+          vec2 g = st * vec2(sc, sc * 0.66);
+          vec2 id = floor(g); vec2 f = fract(g) - 0.5;
+          float rnd = hash(id + float(k) * 7.3);
+          float on = step(0.56, hash(id + 1.9));
+          float sp = 0.10 + 0.28 * hash(id + 2.7);
+          vec2 c = vec2((rnd - 0.5) * 0.66, 0.5 - fract(rnd * 9.0 + t * sp));
+          vec2 d = f - c; d.x *= 0.82;
+          float r = 0.07 + 0.07 * hash(id + 5.1);
+          float m = (1.0 - smoothstep(r * 0.35, r, length(d))) * on;
+          off += normalize(d + 1e-4) * m * (k == 0 ? 1.0 : 0.6);
+          mask = max(mask, m * (k == 0 ? 1.0 : 0.7));
+        }
+      }
+      // 近景雨丝：单元内滚动雨线，两层不同速度与密度
+      float streaks(vec2 uv, float t, float dens, float sp, float slant, float sc) {
+        vec2 p = vec2((uv.x * uAspect + uv.y * slant) * sc, uv.y * sc * 0.30 - t * sp);
+        vec2 id = floor(p); vec2 f = fract(p);
+        float rnd = hash(vec2(id.x, 1.7));
+        float on = step(1.0 - dens, rnd);
+        float cx = 0.5 + (hash(id + 3.3) - 0.5) * 0.5;
+        float line = 1.0 - smoothstep(0.015, 0.11, abs(f.x - cx) * (0.7 + 0.6 * hash(id + 6.1)));
+        float body = smoothstep(0.0, 0.22, f.y) * smoothstep(1.0, 0.58, f.y);
+        return on * line * body * (0.45 + 0.55 * hash(id + 9.2));
+      }
+      void main() {
+        vec2 uv = vUv;
+        vec2 dd = vec2(0.0); float dm = 0.0;
+        if (uRain > 0.001) droplets(uv, uTime, dd, dm);
+        vec2 duv = clamp(uv + dd * 0.011 * uRain, vec2(0.002), vec2(0.998));
+        vec3 col = texture2D(tDiffuse, duv).rgb;
+        if (uRain > 0.001) {
+          // 冷调去饱和 + 压暗
+          float lum = dot(col, vec3(0.299, 0.587, 0.114));
+          col = mix(col, vec3(lum) * vec3(0.88, 0.95, 1.08), 0.30 * uRain);
+          col *= mix(vec3(1.0), vec3(0.80, 0.88, 1.0), uRain * 0.62);
+          // 两层屏幕雨丝
+          float st = streaks(uv, uTime, 0.40, 0.95, 0.10, 42.0) * 0.55
+                   + streaks(uv + vec2(0.37, 0.11), uTime, 0.30, 1.45, 0.15, 66.0) * 0.45;
+          col += vec3(0.60, 0.72, 0.96) * st * uRain * 0.30;
+          // 水珠高光（只在有雨珠的位置提亮一点点）
+          col += vec3(0.55, 0.68, 0.95) * dm * dm * 0.10 * uRain;
+          // 雨天暗角
+          float vig = smoothstep(0.45, 1.02, length((uv - 0.5) * vec2(1.12, 1.0)) * 1.28);
+          col *= 1.0 - vig * 0.34 * uRain;
+        } else {
+          float vig = smoothstep(0.55, 1.05, length((uv - 0.5) * 1.35) * 1.25);
+          col *= 1.0 - vig * (0.10 + 0.16 * uNight);
+        }
+        // 闪电：整屏冷白闪 + 条状纹理
+        col += vec3(0.72, 0.80, 1.0) * uFlash * uRain * (0.05 + 0.15 * noise(uv * vec2(36.0, 9.0) + uTime * 5.0));
+        gl_FragColor = vec4(col, 1.0);
+      }
+    `
+  };
+
+  const POST_BASES = [
+    'https://fastly.jsdelivr.net/npm/three@0.128.0/examples/js/',
+    'https://gcore.jsdelivr.net/npm/three@0.128.0/examples/js/',
+    'https://unpkg.com/three@0.128.0/examples/js/',
+    'https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/'
+  ];
+  const POST_FILES = [
+    'postprocessing/Pass.js',
+    'postprocessing/MaskPass.js',
+    'postprocessing/ShaderPass.js',
+    'shaders/CopyShader.js',
+    'shaders/LuminosityHighPassShader.js',
+    'postprocessing/RenderPass.js',
+    'postprocessing/UnrealBloomPass.js',
+    'postprocessing/EffectComposer.js'
+  ];
+
+  function loadPostFX() {
+    if (post.loading || post.ok || !renderer) return;
+    post.loading = true;
+    (async () => {
+      for (const base of POST_BASES) {
+        try {
+          for (const f of POST_FILES) await loadScript(base + f, 6000);
+          if (window.THREE.EffectComposer && THREE.ShaderPass && THREE.RenderPass && THREE.UnrealBloomPass && THREE.CopyShader) {
+            buildComposer();
+            if (post.ok) return;
+          }
+        } catch (e) { /* 换下一个 CDN 源继续尝试 */ }
+      }
+      post.loading = false; post.failed = true;
+      console.warn('post FX plugin unavailable, fallback to direct render');
+    })();
+  }
+
+  function buildComposer() {
+    if (post.ok || !renderer || !THREE.EffectComposer) return;
+    try {
+      const w = window.innerWidth, h = window.innerHeight;
+      const pr = Math.min(window.devicePixelRatio || 1, IS_TOUCH ? 1.5 : 2);
+      const params = { minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, format: THREE.RGBAFormat };
+      let composer, mono = false;
+      if (renderer.capabilities && renderer.capabilities.isWebGL2 && THREE.WebGLMultisampleRenderTarget) {
+        const rw = Math.max(2, Math.round(w * pr)), rh = Math.max(2, Math.round(h * pr));
+        const rt = new THREE.WebGLMultisampleRenderTarget(rw, rh, params);
+        rt.samples = IS_TOUCH ? 2 : 4;
+        rt.texture.name = 'weather.rt';
+        composer = new THREE.EffectComposer(renderer, rt);
+        composer.setSize(rw, rh);
+        mono = true;
+      } else {
+        composer = new THREE.EffectComposer(renderer);
+        composer.setPixelRatio(pr);
+        composer.setSize(w, h);
+      }
+      const renderPass = new THREE.RenderPass(scene, camera);
+      composer.addPass(renderPass);
+      const bloom = new THREE.UnrealBloomPass(new THREE.Vector2(w * pr, h * pr), IS_TOUCH ? 0.4 : 0.5, 0.55, 0.8);
+      composer.addPass(bloom);
+      const weatherPass = new THREE.ShaderPass(WEATHER_SHADER);
+      composer.addPass(weatherPass);
+      post.composer = composer; post.bloomPass = bloom; post.weatherPass = weatherPass;
+      post.mono = mono; post.ok = true; post.loading = false;
+      updateSky(0);
+    } catch (e) {
+      console.warn('post FX init failed', e);
+      post.failed = true; post.loading = false; post.ok = false;
+    }
+  }
+
+  function resizePost(w, h) {
+    if (!post.ok || !post.composer) return;
+    const pr = Math.min(window.devicePixelRatio || 1, IS_TOUCH ? 1.5 : 2);
+    if (post.mono) post.composer.setSize(Math.max(2, Math.round(w * pr)), Math.max(2, Math.round(h * pr)));
+    else { post.composer.setPixelRatio(pr); post.composer.setSize(w, h); }
+  }
+
+  // ---------- 雨景：GPU 实例化雨丝 + 地面涟漪 + 积水反光 ----------
+  function buildRainFX() {
+    const group = new THREE.Group();
+    group.visible = false;
+    scene.add(group);
+    const quad = new THREE.PlaneGeometry(1, 1);
+    let rs = 987654321;
+    const rr = () => { rs = (rs * 1664525 + 1013904223) >>> 0; return rs / 4294967296; };
+
+    // ① 雨丝：每滴雨一个面向镜头的细长四边形，按风向倾斜，卷绕在玩家周围 34×18×34 的盒子里
+    const RN = IS_TOUCH ? 720 : 1500;
+    const rgeo = new THREE.InstancedBufferGeometry();
+    rgeo.index = quad.index;
+    rgeo.setAttribute('position', quad.attributes.position);
+    rgeo.setAttribute('uv', quad.attributes.uv);
+    const rSeed = new Float32Array(RN * 3), rPar = new Float32Array(RN * 4);
+    for (let i = 0; i < RN; i++) {
+      rSeed[i * 3] = rr(); rSeed[i * 3 + 1] = rr(); rSeed[i * 3 + 2] = rr();
+      rPar[i * 4] = rr(); rPar[i * 4 + 1] = 0.8 + rr() * 0.45; rPar[i * 4 + 2] = rr(); rPar[i * 4 + 3] = rr();
+    }
+    rgeo.setAttribute('aSeed', new THREE.InstancedBufferAttribute(rSeed, 3));
+    rgeo.setAttribute('aPar', new THREE.InstancedBufferAttribute(rPar, 4));
+    rgeo.instanceCount = RN;
+    const rainMat = new THREE.ShaderMaterial({
+      transparent: true, depthWrite: false, depthTest: true, blending: THREE.NormalBlending,
+      uniforms: {
+        uTime: { value: 0 }, uRain: { value: 0 }, uFlash: { value: 0 },
+        uCenter: { value: new THREE.Vector3() }, uCam: { value: new THREE.Vector3() },
+        uVol: { value: new THREE.Vector3(34, 18, 34) },
+        uWind: { value: new THREE.Vector3(1.7, 0, 0.6) },
+        uTint: { value: new THREE.Color(0.7, 0.8, 1.0) }
+      },
+      vertexShader: `
+        uniform float uTime, uRain;
+        uniform vec3 uCenter, uCam, uVol, uWind;
+        attribute vec3 aSeed; attribute vec4 aPar;
+        varying vec2 vUv; varying float vA;
+        void main() {
+          vUv = uv;
+          float halfX = uVol.x * 0.5, halfZ = uVol.z * 0.5, H = uVol.y;
+          float speed = 14.0 + aPar.x * 10.0;
+          float fall = mod(aSeed.y * H - uTime * speed, H);
+          float drift = (H - fall) * 0.1;
+          float wx = aSeed.x * uVol.x + uWind.x * drift;
+          float wz = aSeed.z * uVol.z + uWind.z * drift;
+          float dx = mod(wx - uCenter.x + halfX, uVol.x) - halfX;
+          float dz = mod(wz - uCenter.z + halfZ, uVol.z) - halfZ;
+          vec3 base = vec3(uCenter.x + dx, fall * 0.92 + 0.03, uCenter.z + dz);
+          vec3 fallDir = normalize(vec3(uWind.x * 0.055, -1.0, uWind.z * 0.055));
+          vec3 toCam = normalize(uCam - base);
+          vec3 across = normalize(cross(fallDir, toCam));
+          float len = (0.7 + aPar.z * 0.9) * aPar.y;
+          float wid = 0.026 + aPar.w * 0.03;
+          vec3 p = base + across * position.x * wid + fallDir * position.y * len;
+          float edge = 1.0 - smoothstep(0.70, 1.0, length(vec2(dx, dz)) / halfX);
+          float ground = smoothstep(0.0, 0.05, base.y);
+          float nearFade = smoothstep(1.0, 3.4, distance(uCam, base));
+          vA = edge * ground * nearFade * (0.45 + 0.55 * aPar.w) * uRain;
+          gl_Position = projectionMatrix * viewMatrix * vec4(p, 1.0);
+        }`,
+      fragmentShader: `
+        uniform vec3 uTint; uniform float uFlash;
+        varying vec2 vUv; varying float vA;
+        void main() {
+          float ax = abs(vUv.x - 0.5) * 2.0;
+          float core = 1.0 - smoothstep(0.1, 1.0, ax);
+          float taper = smoothstep(0.0, 0.3, vUv.y) * (1.0 - smoothstep(0.66, 1.0, vUv.y));
+          float a = core * taper * vA;
+          if (a < 0.005) discard;
+          gl_FragColor = vec4(uTint * (0.85 + 0.35 * uFlash), a * 0.55);
+        }`
+    });
+    const rainMesh = new THREE.Mesh(rgeo, rainMat);
+    rainMesh.frustumCulled = false; rainMesh.renderOrder = 6;
+    group.add(rainMesh);
+
+    // ② 地面雨点涟漪：实例化扩散水圈（加法混合）
+    const RM = IS_TOUCH ? 70 : 130;
+    const rigeo = new THREE.InstancedBufferGeometry();
+    rigeo.index = quad.index;
+    rigeo.setAttribute('position', quad.attributes.position);
+    rigeo.setAttribute('uv', quad.attributes.uv);
+    const iSeed = new Float32Array(RM * 3), iPar = new Float32Array(RM * 2);
+    for (let i = 0; i < RM; i++) {
+      iSeed[i * 3] = rr(); iSeed[i * 3 + 1] = rr(); iSeed[i * 3 + 2] = rr();
+      iPar[i * 2] = 0.75 + rr() * 0.75; iPar[i * 2 + 1] = 0.34 + rr() * 0.3;
+    }
+    rigeo.setAttribute('aSeed', new THREE.InstancedBufferAttribute(iSeed, 3));
+    rigeo.setAttribute('aPar', new THREE.InstancedBufferAttribute(iPar, 2));
+    rigeo.instanceCount = RM;
+    const ripMat = new THREE.ShaderMaterial({
+      transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+      uniforms: { uTime: { value: 0 }, uRain: { value: 0 }, uFlash: { value: 0 }, uCenter: { value: new THREE.Vector3() }, uArea: { value: new THREE.Vector2(26, 26) } },
+      vertexShader: `
+        uniform float uTime, uRain;
+        uniform vec3 uCenter; uniform vec2 uArea;
+        attribute vec3 aSeed; attribute vec2 aPar;
+        varying vec2 vUv; varying float vA;
+        void main() {
+          vUv = uv;
+          float t = fract(uTime * aPar.x + aSeed.z * 7.0);
+          float halfA = uArea.x * 0.5;
+          float wx = mod(aSeed.x * uArea.x - uCenter.x + halfA, uArea.x) - halfA + uCenter.x;
+          float wz = mod(aSeed.y * uArea.y - uCenter.z + halfA, uArea.y) - halfA + uCenter.z;
+          float r = aPar.y * (0.2 + 0.8 * t);
+          vec3 p = vec3(wx + position.x * r * 2.0, 0.05, wz + position.y * r * 2.0);
+          vA = uRain * smoothstep(0.0, 0.06, t) * (1.0 - t) * (1.0 - t);
+          gl_Position = projectionMatrix * viewMatrix * vec4(p, 1.0);
+        }`,
+      fragmentShader: `
+        uniform float uFlash;
+        varying vec2 vUv; varying float vA;
+        void main() {
+          float d = length(vUv - 0.5) * 2.0;
+          float ring = smoothstep(0.55, 0.82, d) * (1.0 - smoothstep(0.88, 1.0, d));
+          float core = (1.0 - smoothstep(0.0, 0.3, d)) * 0.5;
+          float a = (ring + core) * vA * 0.72;
+          if (a < 0.004) discard;
+          gl_FragColor = vec4(vec3(0.68, 0.82, 1.0) + vec3(0.3) * uFlash, a);
+        }`
+    });
+    const ripMesh = new THREE.Mesh(rigeo, ripMat);
+    ripMesh.frustumCulled = false; ripMesh.renderOrder = 5;
+    group.add(ripMesh);
+
+    // ③ 积水湿膜：噪声水洼遮罩 + 程序化雨滴涟漪 + 冷色反光（雨停后还会慢慢变干）
+    const pgeo = new THREE.CircleGeometry(21.3, 48).rotateX(-Math.PI / 2);
+    const pudMat = new THREE.ShaderMaterial({
+      transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1,
+      uniforms: { uTime: { value: 0 }, uWet: { value: 0 }, uFlash: { value: 0 } },
+      vertexShader: `
+        varying vec2 vXZ;
+        void main() {
+          vec4 wp = modelMatrix * vec4(position, 1.0);
+          vXZ = wp.xz;
+          gl_Position = projectionMatrix * viewMatrix * wp;
+        }`,
+      fragmentShader: `
+        uniform float uTime, uWet, uFlash;
+        varying vec2 vXZ;
+        float hash(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+        vec2 hash2(vec2 p){ return fract(sin(vec2(dot(p, vec2(127.1, 311.7)), dot(p, vec2(269.5, 183.3)))) * 43758.5453); }
+        float noise(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
+          return mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), f.x), mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), f.x), f.y); }
+        float fbm(vec2 p){ float a = 0.5, s = 0.0; for (int i = 0; i < 4; i++) { s += a * noise(p); p = p * 2.03 + vec2(11.7, 7.3); a *= 0.5; } return s; }
+        float ripples(vec2 p, float t) {
+          float acc = 0.0;
+          for (int k = 0; k < 2; k++) {
+            vec2 q = p * (1.0 + float(k) * 0.41) + float(k) * 13.1;
+            vec2 cell = floor(q); vec2 f = fract(q) - 0.5;
+            vec2 rnd = hash2(cell);
+            float tt = fract(t * (0.75 + rnd.x * 0.5) + rnd.y * 9.0);
+            vec2 c = (rnd - 0.5) * 0.5;
+            float d = length(f - c);
+            float rr = tt * 0.44;
+            acc += (1.0 - smoothstep(0.0, 0.05, abs(d - rr))) * (1.0 - tt) * (1.0 - tt);
+          }
+          return acc;
+        }
+        void main() {
+          float mask = smoothstep(0.47, 0.70, fbm(vXZ * 0.16 + 4.0));
+          float pool = mask * uWet;
+          if (pool < 0.012) discard;
+          float r = length(vXZ);
+          float fall = 1.0 - smoothstep(19.5, 21.3, r);
+          float rip = ripples(vXZ * 1.3, uTime) * uWet;
+          vec3 col = vec3(0.07, 0.12, 0.26) + vec3(0.5, 0.64, 0.95) * (rip * 0.85 + uFlash * 0.55);
+          float alpha = (pool * 0.32 + rip * pool * 0.8) * fall;
+          gl_FragColor = vec4(col, alpha);
+        }`
+    });
+    const puddle = new THREE.Mesh(pgeo, pudMat);
+    puddle.position.y = 0.025; puddle.renderOrder = -5; puddle.visible = false;
+    group.add(puddle);
+
+    rainFX = { group, rainMesh, rainMat, ripMesh, ripMat, puddle, pudMat };
+  }
+
+  // ---------- 天气推进：入夜掷骰 → 下雨 / 放晴，雨势渐变、地面湿度、闪电 ----------
+  function startRain() { weather.target = 1; }
+  function stopRain() { weather.target = 0; }
+
+  function updateWeather(dt) {
+    const night = dayT >= NIGHT_START && dayT < NIGHT_END;
+    if (night && !weather.rolled) {
+      weather.rolled = true;
+      if (Math.random() < RAIN_CHANCE) startRain();     // 入夜掷骰：今晚是否下雨
+    } else if (!night && dayT < NIGHT_START) {
+      weather.rolled = false;                            // 到了新的一天，重新武装
+    }
+    if (weather.target > 0 && !night && !weather.force) stopRain();   // 天亮雨停
+    // 雨势渐变
+    if (weather.rain !== weather.target) {
+      if (weather.target > weather.rain) weather.rain = Math.min(weather.target, weather.rain + dt / RAIN_UP);
+      else weather.rain = Math.max(weather.target, weather.rain - dt / RAIN_DOWN);
+    }
+    // 地面湿度：下雨迅速打湿，雨停后慢慢干（积水多留一会儿）
+    const wetT = weather.rain > 0.06 ? Math.min(1, weather.rain * 1.2) : 0;
+    if (weather.wet < wetT) weather.wet = Math.min(wetT, weather.wet + dt * 0.45);
+    else if (weather.wet > wetT) weather.wet = Math.max(wetT, weather.wet - dt * 0.05);
+    // 闪电：雨势够大时随机落雷（双击式闪烁 + 延迟雷声）
+    if (weather.pulseAt >= 0 && worldTime >= weather.pulseAt) { weather.flash = Math.max(weather.flash, weather.pulseAmt); weather.pulseAt = -1; }
+    if (weather.flash > 0) weather.flash = Math.max(0, weather.flash - dt * 2.8);
+    if (weather.rain > 0.55) {
+      weather.nextFlash -= dt;
+      if (weather.nextFlash <= 0) {
+        weather.nextFlash = 5.5 + Math.random() * 8;
+        weather.flash = 1;
+        weather.pulseAt = worldTime + 0.13 + Math.random() * 0.1; weather.pulseAmt = 0.72;
+        if (weather.rain > 0.8) SFX.thunder(0.15 + Math.random() * 0.5);
+      }
+    }
+    const st = weather.rain > 0.02 ? 'rain' : 'clear';
+    if (st !== weather.state) {
+      weather.state = st;
+      if (state === 'playing') {
+        if (st === 'rain') { toast('夜雨来袭 · 雨会一直下到天亮'); weather.announced = true; }
+        else if (weather.announced) { toast('雨停了，天色开始泛白'); weather.announced = false; }
+      }
+    }
+    // 雨声环境音（变化超过阈值才更新）
+    if (Math.abs(weather.rain - lastRainSfx) > 0.02) { lastRainSfx = weather.rain; SFX.setRain(weather.rain); }
+  }
+
+  // ---------- 逐帧更新昼夜氛围 ----------
+  function updateSky(dt) {
+    if (!PAL.inited) initPal();
+    sampleDay(dayT, PAL);
+    const ang = dayT * Math.PI * 2;
+    const sunEl = Math.sin(ang) * 1.05 + 0.03, moonEl = -Math.sin(ang) * 1.0 + 0.02;
+    sunDirV.x = -0.427 * Math.cos(sunEl); sunDirV.y = Math.sin(sunEl); sunDirV.z = -0.904 * Math.cos(sunEl);
+    moonDirV.x = -0.427 * Math.cos(moonEl); moonDirV.y = Math.sin(moonEl); moonDirV.z = -0.904 * Math.cos(moonEl);
+    const sunUp = clamp((sunDirV.y + 0.05) / 0.22, 0, 1);
+    const moonUp = clamp((moonDirV.y - 0.02) / 0.2, 0, 1);
+    const useMoon = moonUp > sunUp;
+    const orb = useMoon ? moonDirV : sunDirV;
+    const vis = Math.max(sunUp, moonUp);
+    const dayl = clamp((sunDirV.y + 0.10) / 0.34, 0, 1);
+    updateWeather(dt);
+    const rain = weather.rain, flash = weather.flash, wet = weather.wet;
+
+    // 1) 天空着色器
+    if (skyMat) {
+      const u = skyMat.uniforms;
+      const stK = rain * 0.72;
+      u.cTop.value.copy(PAL.top).lerp(_wA.setHex(STORM.top), stK);
+      u.cMid.value.copy(PAL.mid).lerp(_wA.setHex(STORM.mid), stK);
+      u.cBot.value.copy(PAL.bot).lerp(_wA.setHex(STORM.bot), stK);
+      u.cSun.value.copy(PAL.glow);
+      u.cloudCol.value.copy(PAL.cloudCol).lerp(_wA.setHex(STORM.cloud), rain * 0.82);
+      u.sunDir.value.set(orb.x, orb.y, orb.z);
+      u.starAmt.value = PAL.star * (1 - rain * 0.92);
+      u.cloudAmt.value = PAL.cloudAmt;
+      u.overcast.value = rain;
+      u.flash.value = flash;
+    }
+    // 2) 灯光：半球光 / 环境光 / 主光（太阳→月亮）+ 闪电提亮
+    const dim = 1 - rain * 0.34;
+    if (hemiLight) {
+      hemiLight.color.copy(PAL.hs); hemiLight.groundColor.copy(PAL.hg);
+      hemiLight.intensity = PAL.hi * dim + rain * 0.10 + flash * 0.5;
+    }
+    if (ambLight) { ambLight.color.copy(PAL.amb); ambLight.intensity = PAL.ai + rain * 0.04 + flash * 0.3; }
+    if (sun) {
+      sun.color.copy(PAL.light);
+      sun.intensity = PAL.li * dim + flash * 0.7;
+      const ly = Math.max(0.34, orb.y), ll = Math.hypot(orb.x, ly, orb.z) || 1;
+      lightOff.x = orb.x / ll * 17; lightOff.y = Math.max(6.5, ly / ll * 17); lightOff.z = orb.z / ll * 17;
+    }
+    // 3) 雾
+    if (scene && scene.fog) {
+      scene.fog.color.copy(PAL.fog).lerp(_wA.setHex(STORM.fog), rain * 0.75);
+      if (flash > 0.002) { _wB.setHex(0x8fa8ff).multiplyScalar(flash * 0.18); scene.fog.color.add(_wB); }
+      scene.fog.near = lerp(16, 23, dayl) * (1 - rain * 0.2);
+      scene.fog.far = lerp(40, 52, dayl) * (1 - rain * 0.3);
+    }
+    // 4) 地面 / 水面染色
+    if (MAT.ground) MAT.ground.color.copy(PAL.grd).multiplyScalar(1 - rain * 0.18);
+    if (MAT.water) {
+      MAT.water.color.copy(PAL.wat);
+      if (MAT.water.emissive) MAT.water.emissive.setHex(0x0c1840).multiplyScalar(lerp(0.45, 1.0, dayl) + rain * 0.15);
+    }
+    // 5) 太阳 / 月亮精灵
+    if (sunHalo && sunCore) {
+      const ox = orb.x * 100, oy = orb.y * 100, oz = orb.z * 100;
+      sunHalo.position.set(ox, oy, oz); sunCore.position.set(ox, oy, oz);
+      if (useMoon) { sunHalo.material.color.setHex(0xc9d8ff); sunCore.material.color.setHex(0xf2f6ff); }
+      else { sunHalo.material.color.copy(PAL.glow); sunCore.material.color.setHex(0xfff6dc); }
+      const sH = (useMoon ? 17 : 34) * (0.75 + 0.25 * vis), sC = useMoon ? 6.2 : 9;
+      sunHalo.scale.set(sH, sH, 1); sunCore.scale.set(sC, sC, 1);
+      sunHalo.material.opacity = (useMoon ? 0.34 : 0.28) * vis * (1 - rain * 0.88);
+      sunCore.material.opacity = 0.95 * vis * (1 - rain * 0.88);
+    }
+    // 6) 萤火虫 / 微尘 / 主角随身柔光
+    if (fireflies) fireflies.material.opacity = (0.18 + 0.8 * (1 - dayl)) * (1 - rain * 0.85);
+    if (motes) motes.material.opacity = (0.2 + 0.38 * dayl) * (1 - rain * 0.35);
+    if (playerLight) playerLight.intensity = (1 - dayl) * 0.7 * (1 - rain * 0.12) + flash * 0.35;
+
+    // 7) 雨景 uniforms
+    if (rainFX) {
+      const showFX = rain > 0.004 || wet > 0.01;
+      rainFX.group.visible = showFX;
+      if (showFX) {
+        const ru = rainFX.rainMat.uniforms;
+        ru.uTime.value = worldTime; ru.uRain.value = rain; ru.uFlash.value = flash;
+        ru.uCenter.value.set(P.x, 0, P.z); ru.uCam.value.copy(camera.position);
+        ru.uTint.value.setRGB(lerp(0.60, 0.82, dayl), lerp(0.72, 0.90, dayl), lerp(0.96, 1.0, dayl));
+        const iu = rainFX.ripMat.uniforms;
+        iu.uTime.value = worldTime; iu.uRain.value = rain; iu.uFlash.value = flash; iu.uCenter.value.set(P.x, 0, P.z);
+        const pu = rainFX.pudMat.uniforms;
+        pu.uTime.value = worldTime; pu.uWet.value = wet; pu.uFlash.value = flash;
+        rainFX.puddle.visible = wet > 0.012;
+      }
+    }
+    // 8) 后期插件参数
+    if (post.ok) {
+      if (post.bloomPass) post.bloomPass.strength = PAL.bloom * (1 - rain * 0.22) + flash * 0.28;
+      if (post.weatherPass) {
+        const wu = post.weatherPass.uniforms;
+        wu.uTime.value = worldTime; wu.uRain.value = rain; wu.uFlash.value = flash;
+        wu.uNight.value = 1 - dayl; wu.uAspect.value = camera.aspect;
+      }
+    }
+  }
+
+  // ======================================================================
   //  主循环
   // ======================================================================
   function frame(now) {
@@ -4222,6 +4876,7 @@
     updateFace(dt);
     updateFx(dt);
     updateCamera(dt);
+    updateSky((state === 'playing' || state === 'menu') ? dt : 0);
     updateHud();
     // 调试预览（仅测试用，正常游玩不受影响）：__PREVIEW__ = {camYaw, dist, camY, lookY, yaw}
     if (window.__PREVIEW__ && playerMesh && camera) {
@@ -4231,7 +4886,9 @@
       camera.position.set(Math.sin(pv.camYaw) * pv.dist, pv.camY, Math.cos(pv.camYaw) * pv.dist);
       camera.lookAt(0, pv.lookY, 0);
     }
-    if (renderer && scene && camera) renderer.render(scene, camera);
+    if (renderer && scene && camera) {
+      if (post.ok && post.composer) post.composer.render(); else renderer.render(scene, camera);
+    }
   }
 
   // ======================================================================
@@ -4257,9 +4914,9 @@
 
     // 灯光
     const hemi = new THREE.HemisphereLight(0xffd4b2, 0x2c3a6e, 0.70);
-    scene.add(hemi);
+    scene.add(hemi); hemiLight = hemi;
     const amb = new THREE.AmbientLight(0x8a7fd0, 0.22);
-    scene.add(amb);
+    scene.add(amb); ambLight = amb;
     sun = new THREE.DirectionalLight(0xffd6a6, 1.02);
     sun.position.set(-9, 16, 7);
     sun.castShadow = true;
@@ -4271,6 +4928,10 @@
     sun.shadow.bias = -0.0008;
     scene.add(sun);
     scene.add(sun.target);
+    // 夜晚跟随主角的柔光，保证深夜也能看清角色与身边怪物
+    playerLight = new THREE.PointLight(0xffe2b8, 0.0, 11, 1.6);
+    playerLight.position.set(0, 2.7, 0);
+    scene.add(playerLight);
 
     initResources();
     buildWorld();
@@ -4286,6 +4947,8 @@
     bindEvents();
     resetRun();
     ready = true;
+    updateSky(0);
+    loadPostFX();     // 异步加载后期插件（繁花 + 雨天 ShaderPass），失败自动退回直出渲染
     if (IS_TOUCH && window.innerHeight > window.innerWidth * 1.05) rotateDismissed = false;
     setState('menu');
     showMenu();
@@ -4301,6 +4964,13 @@
     start: startGame, menu: backToMenu, pick: pickCard, finish: finishRun, jump: doJump, setModel: setPlayerModel,
     useUlt: tryUlt, spawnPickup: (kind, x, z) => spawnPickup(kind, x, z, x != null),
     get ult() { return ult; }, get pickups() { return pickups; }, get freezeT() { return freezeT; },
+    get sky() { return { day: dayT, hour: dayHour(), phase: phaseLabel(), clock: dayClock(), rain: weather.rain, target: weather.target, wet: weather.wet, flash: weather.flash, state: weather.state, rolled: weather.rolled, force: weather.force, rainVisible: !!(rainFX && rainFX.group.visible) }; },
+    setDay(v) { dayT = ((v % 1) + 1) % 1; },
+    setRain(v) { weather.force = !!v; weather.target = v ? 1 : 0; weather.rain = v ? 1 : 0; weather.state = v ? 'rain' : 'clear'; if (!v) weather.wet = Math.min(weather.wet, 0.8); },
+    setWet(v) { weather.wet = v; },
+    setFlash(v) { weather.flash = v; if (v) weather.rain = Math.max(weather.rain, 0.8), weather.force = true, weather.target = 1; },
+    get post() { return { loaded: post.ok, failed: post.failed, bloom: !!post.bloomPass, weather: !!post.weatherPass }; },
+    get weather() { return weather; },
     setUltCd(v) { ult.cd = v; ult.cdMax = Math.max(v, ult.cdMax || v); },
     spawn: (kind, r) => spawnEnemy(kind, r), drop: (x, z, val, big) => dropGem(x, z, val, big), get enemyLook() { return ENEMY_LOOK; },
     get modelId() { return modelId; }, get models() { return MODELS; }, get glbMode() { return glbMode; }, get modelHolders() { return modelHolders; },
