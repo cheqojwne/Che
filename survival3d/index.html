@@ -8,6 +8,11 @@
 <meta http-equiv="Pragma" content="no-cache" />
 <meta http-equiv="Expires" content="0" />
 <link rel="icon" href="data:," />
+<link rel="preconnect" href="https://cdn.bootcdn.net" crossorigin />
+<link rel="preconnect" href="https://cdnjs.cloudflare.com" crossorigin />
+<link rel="preconnect" href="https://unpkg.com" crossorigin />
+<link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin />
+<link rel="dns-prefetch" href="https://fastly.jsdelivr.net" />
 <meta name="mobile-web-app-capable" content="yes" />
 <meta name="apple-mobile-web-app-capable" content="yes" />
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
@@ -549,7 +554,7 @@
   const BEST_KEY = 'survival3d-best-v1';
   const MUTE_KEY = 'survival3d-mute';
   const MODEL_KEY = 'survival3d-model-v1';
-  const GAME_VER = 'v1.11';          // 发布新版本时改这里：菜单会显示，旧缓存页面也会自动检测更新
+  const GAME_VER = 'v1.12';          // 发布新版本时改这里：菜单会显示，旧缓存页面也会自动检测更新
 
   // 跳跃手感
   const GRAVITY = 26;            // 重力加速度
@@ -870,6 +875,7 @@
       document.head.appendChild(s);
     });
   }
+  // 多 CDN 串行回退：全局脚本不能并行注入（多个 three 实例会互相覆盖命名空间），逐个尝试、就绪即返回
   async function loadThree() {
     if (window.THREE) { THREE = window.THREE; return; }
     let lastErr = null;
@@ -892,21 +898,42 @@
     }
     throw lastErr || new Error('GLTFLoader load failed');
   }
-  async function loadPlayerModels() {
+  const modelPending = {};
+  let gltfLoader = null;
+
+  async function decodeModel(id) {
+    if (modelHolders[id]) return modelHolders[id];
+    if (modelPending[id]) return modelPending[id];
     const assets = window.__MODEL_ASSETS__ || {};
-    if (!assets.girl && !assets.boy) return;
-    await loadGLTF();
-    const loader = new THREE.GLTFLoader();
-    for (const m of MODELS) {
-      const b64 = assets[m.id];
-      if (!b64) continue;
+    const b64 = assets[id];
+    if (!b64) return null;
+    if (!gltfLoader) gltfLoader = new THREE.GLTFLoader();
+    modelPending[id] = (async () => {
       try {
         const bin = atob(b64);
         const buf = new Uint8Array(bin.length);
         for (let i = 0; i < bin.length; i++) buf[i] = bin.charCodeAt(i);
-        const gltf = await new Promise((resolve, reject) => loader.parse(buf.buffer, '', resolve, reject));
-        preparePlayerModel(m.id, gltf.scene);
-      } catch (e) { console.warn('3D model parse failed: ' + m.id, e); }
+        const gltf = await new Promise((resolve, reject) => gltfLoader.parse(buf.buffer, '', resolve, reject));
+        preparePlayerModel(id, gltf.scene);
+      } catch (e) { console.warn('3D model parse failed: ' + id, e); }
+    })();
+    return modelPending[id];
+  }
+
+  async function ensureModel(id) {
+    await decodeModel(id);
+    // 后台补解完成后，若玩家当前仍选中它、且此刻用的是程序化兜底造型，则替换为 GLB
+    if (modelId === id && modelHolders[id] && !glbMode) setPlayerModel(id);
+  }
+
+  async function loadPlayerModels() {
+    const assets = window.__MODEL_ASSETS__ || {};
+    if (!assets.girl && !assets.boy) return;
+    await loadGLTF();
+    // 首屏只解码当前选中的角色；其余角色在菜单出来后后台补解，不阻塞进入游戏
+    await decodeModel(modelId);
+    for (const m of MODELS) {
+      if (m.id !== modelId) decodeModel(m.id);
     }
   }
 
@@ -2466,6 +2493,7 @@
     playerMesh.scale.setScalar(mi.scale || 1.0);
     try { localStorage.setItem(MODEL_KEY, id); } catch (e) {}
     syncModelUI();
+    ensureModel(id);
   }
 
   function buildPlayer() {
