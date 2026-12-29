@@ -546,7 +546,7 @@
   //  荒原幸存者 3D · 单文件轻肉鸽生存
   //  想改难度 / 手感，先改下面这一块常量
   // ======================================================================
-  const RUN_TIME = 180;          // 通关所需存活秒数
+  const RUN_TIME = 180;          // 参考时长（胜负改由击杀 Boss 判定，不再据此自动判胜）
   const ARENA_R = 21.5;          // 荒原半径
   const PLAYER_R = 20.2;         // 玩家可活动半径
   const PLAYER_COL = 0.62;       // 玩家与障碍物的碰撞半径
@@ -554,7 +554,7 @@
   const BEST_KEY = 'survival3d-best-v1';
   const MUTE_KEY = 'survival3d-mute';
   const MODEL_KEY = 'survival3d-model-v1';
-  const GAME_VER = 'v1.12';          // 发布新版本时改这里：菜单会显示，旧缓存页面也会自动检测更新
+  const GAME_VER = 'v1.13';          // 发布新版本时改这里：菜单会显示，旧缓存页面也会自动检测更新
 
   // 跳跃手感
   const GRAVITY = 26;            // 重力加速度
@@ -2527,8 +2527,14 @@
       [0.545, 0.98], [0.455, 1.16], [0.34, 1.32], [0.19, 1.42], [0.0, 1.46]
     ];
     const lathe = new THREE.LatheGeometry(prof.map(q => new THREE.Vector2(Math.max(0.0001, q[0]), q[1])), 20);
+    // Boss 专用：水滴梨形一体躯干（头顶收窄 → 下腹圆鼓 → 腿根收窄），贴合三视图轮廓
+    const bossProf = [
+      [0.20, 0.30], [0.35, 0.44], [0.41, 0.66], [0.37, 0.92],
+      [0.28, 1.15], [0.22, 1.32], [0.12, 1.46], [0.001, 1.50]
+    ];
+    const bossLathe = new THREE.LatheGeometry(bossProf.map(q => new THREE.Vector2(Math.max(0.0001, q[0]), q[1])), 22);
     E = {
-      geo: { lathe, cone4: new THREE.ConeGeometry(1, 1, 4), cone5: new THREE.ConeGeometry(1, 1, 5) },
+      geo: { lathe, bossLathe, cone4: new THREE.ConeGeometry(1, 1, 4), cone5: new THREE.ConeGeometry(1, 1, 5) },
       mats: {
         mSkin: lam(0xffc63a), mCream: lam(0xffe9c0), mLimb: lam(0x9a9445), mFoot: lam(0x6f6a2c),
         mRim: lam(0x24391a), mIris: lam(0x71c43c, { emissive: 0x16300d }),
@@ -2578,22 +2584,42 @@
     enemyLimbs(g, m.mSkin, m.mLimb, m.mLimb, m.mFoot);
   }
 
-  // 本关头目：对照黄色胖墩三视图放大，亮黄身 + 米白大肚皮 + 绿眼黑瞳 + 微笑嘴 + 深灰手 / 浅褐脚
+  // 本关头目：严格对照黄色胖墩三视图——水滴梨形一体躯干（头身连续）+ 分开的双臂双腿，
+  // 正面米白大肚皮、绿眼黑瞳、细弧线微笑嘴，深灰拳头、浅褐脚掌，后背纯黄无角。
   function makeBossFigure(g) {
     const A = getEnemyAssets(), m = A.mats;
-    const body = new THREE.Mesh(A.geo.lathe, m.bSkin); body.castShadow = true; g.add(body);
-    // 米白肚皮（腹部椭圆）；引用保存给受击 Q 弹动画
-    const belly = orb(g, m.bCream, 0, 0.62, 0.38, 0.35, 0.37, 0.21);
-    belly.userData.baseScale = belly.scale.clone();
-    g.userData.belly = belly;
-    enemyEyes(g, m.bRim, m.bIris, 0.18, 1.06, 0.44, 0.25, 0.72);
-    // 微笑弧线嘴（两眼正下方，露出在白肚上方）
-    const mouthGeo = tg(new THREE.TorusGeometry(0.065, 0.02, 6, 12, Math.PI));
+
+    // ----- 水滴梨形一体躯干（头顶收窄 → 下腹圆鼓 → 腿根收窄） -----
+    const body = new THREE.Mesh(A.geo.bossLathe, m.bSkin);
+    body.castShadow = true; g.add(body);
+
+    // ----- 两条分开的黄色细腿（加长）+ 浅褐脚掌（朝前） -----
+    for (const sx of [-1, 1]) {
+      const leg = tube(g, m.bSkin, sx * 0.15, 0.16, 0, 0.085, 0.075, 0.32, 10);
+      leg.scale.z = 0.92;
+      orb(g, m.bFoot, sx * 0.15, 0.05, 0.07, 0.13, 0.07, 0.18);
+    }
+
+    // ----- 米白大肚皮（正面椭圆，覆盖胸腹）；引用保存给受击 Q 弹动画 -----
+    const creamBelly = orb(g, m.bCream, 0, 0.68, 0.29, 0.29, 0.315, 0.135);
+    creamBelly.userData.baseScale = creamBelly.scale.clone();
+    g.userData.belly = creamBelly;
+
+    // ----- 绿眼黑瞳（头部上半部） -----
+    enemyEyes(g, m.bRim, m.bIris, 0.11, 1.28, 0.20, 0.18, 0.78);
+
+    // ----- 细弧线微笑嘴（两眼正下方） -----
+    const mouthGeo = tg(new THREE.TorusGeometry(0.065, 0.018, 6, 12, Math.PI));
     mouthGeo.rotateZ(Math.PI);
     const mouth = new THREE.Mesh(mouthGeo, m.bMouth);
-    mouth.position.set(0, 0.92, 0.54); g.add(mouth);
-    // 手臂黄、手深灰、腿黄、脚浅褐
-    enemyLimbs(g, m.bSkin, m.bHand, m.bSkin, m.bFoot);
+    mouth.position.set(0, 1.16, 0.22); g.add(mouth);
+
+    // ----- 双臂：黄上臂贴身下垂 + 深灰拳头 -----
+    for (const sx of [-1, 1]) {
+      const arm = orb(g, m.bSkin, sx * 0.31, 0.86, 0.04, 0.085, 0.20, 0.085);
+      arm.rotation.z = -sx * 0.18;
+      orb(g, m.bHand, sx * 0.34, 0.62, 0.07, 0.12, 0.12, 0.12);
+    }
   }
 
   function makeBunnyFigure(g, variant) {
@@ -3310,6 +3336,8 @@
       }
       toast('击败本关头目！回复 20 生命', true);
       SFX.elite();
+      // 胜利条件：击败 Boss 即通关，结算胜利
+      finishRun(true);
     } else {
       const y = e.kind === 'bat' ? 0.7 : e.r * 0.9 + 0.3;
       spawnBurst(e.x, y, e.z, e.kind === 'bat' ? '#ffb3d1' : (e.kind === 'brute' ? '#ffb07a' : '#ffe08a'), 6, 3.2, 0.34, 0.55);
@@ -3735,7 +3763,8 @@
     updatePickups(dt);
     if (state !== 'playing') return;
 
-    if (elapsed >= RUN_TIME) { elapsed = RUN_TIME; finishRun(true); return; }
+    // 胜利条件改为：击败本关 Boss 才通关；时间到不再自动判胜（Boss 在 BOSS_AT 登场，
+    // 击杀后的胜利结算在 killEnemy 的 boss 分支内调用 finishRun(true)）。
     applyPlayerAnim(dt);
   }
 
@@ -4294,7 +4323,7 @@
       `<div class="panel menu-panel">
         <div class="kicker">3D · 轻肉鸽生存</div>
         <h1>荒原<span>幸存者</span><em>3D</em></h1>
-        <p class="lead">在荒原上<b>自动攻击</b>涌来的怪物。天色从<b>清晨</b>走到<b>深夜</b>，入夜可能下起<b>夜雨</b>；按 <b>E</b> 释放大招，撑过 <b>3 分钟</b> 就能通关。</p>
+        <p class="lead">在荒原上<b>自动攻击</b>涌来的怪物。天色从<b>清晨</b>走到<b>深夜</b>，入夜可能下起<b>夜雨</b>；按 <b>E</b> 释放大招，坚持到 <b>Boss 登场</b>并将其击败即可通关。</p>
         <div class="model-pick">
           <div class="model-label"><b>选择主角（攻击方式不同）</b></div>
           <div class="model-row" id="modelRow">
@@ -5302,7 +5331,7 @@
     get state() { return state; }, get P() { return P; }, get S() { return S; },
     get enemies() { return enemies; }, get projs() { return projs; }, get gems() { return gems; },
     get elapsed() { return elapsed; }, get kills() { return kills; }, get taken() { return taken; },
-    start: startGame, menu: backToMenu, pick: pickCard, finish: finishRun, jump: doJump, roll: doRoll, setModel: setPlayerModel,
+    start: startGame, menu: backToMenu, pick: pickCard, finish: finishRun, jump: doJump, roll: doRoll, setModel: setPlayerModel, hit: hitEnemy,
     get boss() { return enemies.find(e => e.boss) || null; },
     useUlt: tryUlt, spawnPickup: (kind, x, z) => spawnPickup(kind, x, z, x != null),
     get ult() { return ult; }, get pickups() { return pickups; }, get freezeT() { return freezeT; },
