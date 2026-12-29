@@ -200,6 +200,50 @@
     display:flex;align-items:center;justify-content:center;
   }
 
+  /* ---------- 主角选择 ---------- */
+  .model-pick{display:flex;flex-direction:column;gap:7px;align-items:flex-start;margin-top:2px}
+  .model-label{font-size:12px;color:#9fa9c6;letter-spacing:.5px}
+  .model-label b{color:#dfe5f7;font-weight:700;margin-right:6px}
+  .model-row{display:flex;gap:8px;flex-wrap:wrap}
+  .model-chip{
+    display:flex;align-items:center;gap:6px;padding:5px 12px 5px 8px;border-radius:999px;cursor:pointer;
+    background:rgba(255,255,255,.06);border:1.5px solid rgba(255,255,255,.16);color:#dfe4f5;
+    font-size:12.5px;font-weight:700;letter-spacing:.3px;
+    transition:transform .12s ease,border-color .12s ease,background .12s ease,box-shadow .12s ease;
+  }
+  .model-chip svg{width:24px;height:24px;display:block;flex:none}
+  .model-chip:hover{background:rgba(255,255,255,.12);transform:translateY(-1px)}
+  .model-chip:active{transform:scale(.96)}
+  .model-chip.on{
+    border-color:var(--accent);color:#fff;background:rgba(255,200,87,.16);
+    box-shadow:0 0 0 3px rgba(255,200,87,.14),0 6px 18px rgba(0,0,0,.28);
+  }
+
+  /* ---------- 跳跃按钮 ---------- */
+  .jump-btn{
+    position:fixed;right:max(22px,env(safe-area-inset-right));bottom:calc(46px + env(safe-area-inset-bottom));z-index:5;
+    width:76px;height:76px;border-radius:50%;padding:0;cursor:pointer;
+    display:none;flex-direction:column;align-items:center;justify-content:center;gap:1px;
+    color:#2b1c00;font-weight:800;font-size:12.5px;letter-spacing:1.5px;
+    background:radial-gradient(circle at 35% 28%, #fff3c9, #ffc857 64%, #f0a631);
+    border:2px solid rgba(255,255,255,.6);
+    box-shadow:0 8px 22px rgba(0,0,0,.38), inset 0 1px 0 rgba(255,255,255,.6);
+    touch-action:none;-webkit-user-select:none;user-select:none;
+    transition:transform .1s ease;
+  }
+  body.state-playing .jump-btn{display:flex}
+  .jump-btn svg{width:22px;height:22px;display:block}
+  .jump-btn:active{transform:scale(.92)}
+  .jump-btn.hot{animation:jumpHot .34s ease-out}
+  .jump-btn.hot::after{
+    content:"再点一次跳更高";position:absolute;right:2px;bottom:-21px;white-space:nowrap;
+    font-size:11px;letter-spacing:.3px;font-weight:700;color:#ffe6a8;text-shadow:0 1px 4px rgba(0,0,0,.85);
+  }
+  .jump-btn.boost{animation:jumpBoost .28s ease-out}
+  @keyframes jumpHot{0%{box-shadow:0 0 0 0 rgba(255,224,138,.85),0 8px 22px rgba(0,0,0,.38)}100%{box-shadow:0 0 0 15px rgba(255,224,138,0),0 8px 22px rgba(0,0,0,.38)}}
+  @keyframes jumpBoost{0%{transform:scale(1.16)}100%{transform:scale(1)}}
+  @media (prefers-reduced-motion:reduce){.jump-btn.hot,.jump-btn.boost{animation:none}}
+
   /* ---------- 竖屏提示 ---------- */
   .rotate-hint{
     position:fixed;inset:0;z-index:40;display:none;flex-direction:column;align-items:center;justify-content:center;gap:14px;
@@ -238,6 +282,9 @@
     }
     .overlay.menu .panel{margin:auto;align-items:center;text-align:center;max-width:520px}
     .overlay.menu .ctrl-row{justify-content:center}
+    .overlay.menu .model-pick{align-items:center}
+    .overlay.menu .model-label{text-align:center}
+    .overlay.menu .model-row{justify-content:center}
   }
   @media (max-width:640px){
     .cards{flex-direction:column}
@@ -272,6 +319,13 @@
     .pill{padding:4px 8px;font-size:11px}
     .icon-btn{width:34px;height:34px;border-radius:10px}
     .bar{height:10px}
+    .model-pick{gap:4px;margin-top:0}
+    .model-chip{padding:3px 9px 3px 5px;font-size:11.5px;gap:4px}
+    .model-chip svg{width:20px;height:20px}
+    .model-label{font-size:11px}
+    .jump-btn{width:64px;height:64px;font-size:11.5px;bottom:calc(36px + env(safe-area-inset-bottom));right:max(16px,env(safe-area-inset-right))}
+    .jump-btn svg{width:19px;height:19px}
+    .jump-btn.hot::after{bottom:-18px;font-size:10px}
   }
   @media (max-height:380px){
     .rotate-hint h2{font-size:19px}
@@ -320,6 +374,10 @@
   </div>
 
   <div class="joy" id="joy"><i id="joyKnob"></i></div>
+  <button class="jump-btn" id="jumpBtn" type="button" aria-label="跳跃（连点跳更高）" title="跳跃（连点跳更高）">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5"/><path d="M5.5 11.5L12 5l6.5 6.5"/></svg>
+    <span>跳跃</span>
+  </button>
   <div class="toast" id="toast"></div>
   <div class="overlay hidden" id="overlay"></div>
   <div class="overlay cards hidden" id="cardsOverlay">
@@ -358,6 +416,13 @@
   const ELITE_AT = [60, 118, 170]; // 精英怪出现的秒数
   const BEST_KEY = 'survival3d-best-v1';
   const MUTE_KEY = 'survival3d-mute';
+  const MODEL_KEY = 'survival3d-model-v1';
+
+  // 跳跃手感
+  const GRAVITY = 26;            // 重力加速度
+  const JUMP_V = 7.8;            // 单击跳跃初速度（最高约 1.17）
+  const JUMP_BOOST_V = 9.9;      // 双击强化跳初速度（最高约 2.7）
+  const JUMP_DBL_WINDOW = 0.34;  // 秒：两次按下间隔在此之内才会触发强化跳（仅双击有效）
 
   // 触屏设备判断（用于文案、性能和摇杆）
   const IS_TOUCH = (() => {
@@ -416,7 +481,7 @@
   const hpFill = $('hpFill'), hpText = $('hpText');
   const timeText = $('timeText'), lvlText = $('lvlText'), killText = $('killText');
   const xpFill = $('xpFill'), xpText = $('xpText'), lvlChip = $('lvlChip');
-  const pauseBtn = $('pauseBtn'), muteBtn = $('muteBtn');
+  const pauseBtn = $('pauseBtn'), muteBtn = $('muteBtn'), jumpBtn = $('jumpBtn');
   const joyEl = $('joy'), joyKnob = $('joyKnob');
   const toastEl = $('toast');
   const overlay = $('overlay'), cardsOverlay = $('cardsOverlay'), cardsEl = $('cards');
@@ -427,7 +492,8 @@
   let THREE = null;
   let renderer, scene, camera, clockTime = 0;
   let sun, fireflies, ring;
-  let playerMesh, playerRoot, legL, legR, armL, armR, eyeL, eyeR, pupilL, pupilR;
+  let playerMesh, playerRoot, legL, legR, armL, armR, eyeL, eyeR, pupilL, pupilR, playerTail;
+  const playerEars = [];
   let GLOW_TEX;
   const GEO = {}, MAT = {};
   const enemies = [], projs = [], gems = [], parts = [], blades = [], obstacles = [], fadeObjs = [];
@@ -444,7 +510,7 @@
   const P = {
     x: 0, z: 0, yaw: 0.5, hp: 100, hurtCd: 0, fireT: 0.3, walkPhase: 0, moveBlend: 0, kick: 0,
     dustT: 0, xp: 0, level: 1, xpNext: 5, pendingLv: 0, bladePhase: 0, lookX: 0, lookY: 0,
-    blinkT: 0, blinkNext: 2.5
+    blinkT: 0, blinkNext: 2.5, y: 0, vy: 0, jumpsUsed: 0, jumpPressAt: -9, landK: 0
   };
   const keys = Object.create(null);
   const joy = { id: null, ox: 0, oy: 0, x: 0, y: 0 };
@@ -504,6 +570,10 @@
       elite() { tone(120, 52, 0.6, 'sawtooth', 0.09, 0); tone(240, 110, 0.5, 'square', 0.035, 0.05); },
       die() { [420, 320, 240, 160].forEach((f, i) => tone(f, f * 0.9, 0.22, 'triangle', 0.07, i * 0.11)); },
       win() { [523, 659, 784, 1046, 1318].forEach((f, i) => tone(f, f, 0.22, 'triangle', 0.07, i * 0.12)); },
+      jump() { tone(300, 560, 0.13, 'sine', 0.05, 0); },
+      jump2() { tone(440, 820, 0.11, 'triangle', 0.055, 0); tone(680, 1120, 0.14, 'triangle', 0.045, 0.05); },
+      land() { tone(150, 85, 0.08, 'sine', 0.04, 0); },
+      select() { tone(660, 990, 0.1, 'triangle', 0.05, 0); },
       toggle() {
         muted = !muted;
         try { localStorage.setItem(MUTE_KEY, muted ? '1' : '0'); } catch (e) {}
@@ -655,6 +725,7 @@
     MAT.slimeBellyB = lam(0xbdf5dc);
     MAT.dark = bas(0x14210f);
     MAT.white = bas(0xffffff);
+    MAT.pupil = bas(0x0d140a);
     MAT.bat = lam(0xa678f5);
     MAT.batWing = lam(0x7a52d6, { side: THREE.DoubleSide });
     MAT.eyeY = bas(0xffe066);
@@ -861,94 +932,253 @@
   }
 
   // ======================================================================
-  //  主角：参考图里的黄色梨形小胖墩（3D 低多边形版）
+  //  主角：3 套可选建模（黄色小胖墩 / 粉兔兔 / 小狐狸）
+  //  想换外观：改 buildMascotModel / buildBunnyModel / buildFoxModel
   // ======================================================================
-  function buildPlayer() {
-    playerMesh = new THREE.Group();
-    playerRoot = new THREE.Group();
-    playerMesh.add(playerRoot);
-    playerMesh.scale.setScalar(1.1);
+  const MODELS = [
+    { id: 'mascot', name: '小胖墩', desc: '黄色梨形小胖墩 · 经典原版', color: '#ffd166' },
+    { id: 'bunny',  name: '粉兔兔', desc: '长耳粉兔 · 跳起来耳朵会飘', color: '#ffa6c8' },
+    { id: 'fox',    name: '小狐狸', desc: '橙毛大尾巴 · 跑起来尾巴会摇', color: '#ff9a52' }
+  ];
+  let modelId = 'mascot';
+  try { const savedModel = localStorage.getItem(MODEL_KEY); if (savedModel && MODELS.some(m => m.id === savedModel)) modelId = savedModel; } catch (e) {}
 
-    const skinMat = lam(0xffc63a);
-    const creamMat = lam(0xffe9c0);
-    const limbMat = lam(0x9a9445);
-    const limbDark = lam(0x6f6a2c);
-    const darkMat = lam(0x24391a);
-    const irisMat = lam(0x71c43c, { emissive: 0x16300d });
-    const pupilMat = bas(0x0d140a);
-    const whiteMat = bas(0xffffff);
-    const blushMat = bas(0xff9585, { transparent: true, opacity: 0.8 });
-    const mouthMat = bas(0x7a4218);
+  function tg(g) { g.userData.temp = true; return g; }
+  function mkLam(c, extra) { const m = new THREE.MeshLambertMaterial(Object.assign({ color: c }, extra || {})); m.userData.temp = true; return m; }
+  function mkBas(c, extra) { const m = new THREE.MeshBasicMaterial(Object.assign({ color: c }, extra || {})); m.userData.temp = true; return m; }
 
-    // 梨形身体（旋转成型）
+  function playerLathe() {
     const prof = [
       [0.0, 0.25], [0.22, 0.26], [0.42, 0.36], [0.555, 0.58], [0.575, 0.78],
       [0.545, 0.98], [0.455, 1.16], [0.34, 1.32], [0.19, 1.42], [0.0, 1.46]
     ];
     const pts = prof.map(p => new THREE.Vector2(Math.max(0.0001, p[0]), p[1]));
-    const bodyGeo = new THREE.LatheGeometry(pts, 30);
-    const body = new THREE.Mesh(bodyGeo, skinMat);
-    body.castShadow = true;
-    playerRoot.add(body);
+    return tg(new THREE.LatheGeometry(pts, 30));
+  }
 
-    // 奶油色肚皮
+  function buildPlayerBody(root, skinMat, creamMat, bellyScale) {
+    const body = new THREE.Mesh(playerLathe(), skinMat);
+    body.castShadow = true;
+    root.add(body);
     const belly = new THREE.Mesh(GEO.ball, creamMat);
     belly.position.set(0, 0.74, 0.39);
-    belly.scale.set(0.36, 0.42, 0.245);
-    playerRoot.add(belly);
+    const bs = bellyScale || [0.36, 0.42, 0.245];
+    belly.scale.set(bs[0], bs[1], bs[2]);
+    root.add(belly);
+  }
 
-    // 腮红
+  function buildPlayerCheeks(root, blushMat, y) {
     for (const sx of [-1, 1]) {
       const c = new THREE.Mesh(GEO.cheek, blushMat);
-      c.position.set(sx * 0.335, 0.975, 0.448);
+      c.position.set(sx * 0.335, y || 0.975, 0.448);
       c.rotation.y = sx * 0.55;
-      playerRoot.add(c);
+      root.add(c);
     }
+  }
 
-    // 微笑的嘴
-    const mouthGeo = new THREE.TorusGeometry(0.07, 0.019, 6, 14, Math.PI);
+  function buildPlayerMouth(root, mouthMat, y, z) {
+    const mouthGeo = tg(new THREE.TorusGeometry(0.07, 0.019, 6, 14, Math.PI));
     mouthGeo.rotateZ(Math.PI);
     const mouth = new THREE.Mesh(mouthGeo, mouthMat);
-    mouth.position.set(0, 0.97, 0.548);
-    playerRoot.add(mouth);
+    mouth.position.set(0, y == null ? 0.97 : y, z == null ? 0.548 : z);
+    root.add(mouth);
+  }
 
-    // 大眼睛（绿色虹膜 + 黑瞳孔 + 高光）
+  function buildPlayerEyes(root, rimMat, irisMat) {
     eyeL = new THREE.Group(); eyeR = new THREE.Group();
     for (const pair of [[eyeL, -1], [eyeR, 1]]) {
       const grp = pair[0], sx = pair[1];
-      const rim = new THREE.Mesh(GEO.eyeRim, darkMat); rim.scale.set(0.95, 1.16, 0.55); grp.add(rim);
+      const rim = new THREE.Mesh(GEO.eyeRim, rimMat); rim.scale.set(0.95, 1.16, 0.55); grp.add(rim);
       const iris = new THREE.Mesh(GEO.eyeIris, irisMat); iris.position.z = 0.036; iris.scale.set(0.95, 1.12, 0.5); grp.add(iris);
-      const pupil = new THREE.Mesh(GEO.eyePupil, pupilMat); pupil.position.set(0, -0.004, 0.062); pupil.scale.set(0.95, 1.08, 0.5); grp.add(pupil);
+      const pupil = new THREE.Mesh(GEO.eyePupil, MAT.pupil); pupil.position.set(0, -0.004, 0.062); pupil.scale.set(0.95, 1.08, 0.5); grp.add(pupil);
       if (sx < 0) pupilL = pupil; else pupilR = pupil;
-      const hl = new THREE.Mesh(GEO.eyeHl, whiteMat); hl.position.set(-0.03, 0.05, 0.092); grp.add(hl);
+      const hl = new THREE.Mesh(GEO.eyeHl, MAT.white); hl.position.set(-0.03, 0.05, 0.092); grp.add(hl);
       grp.position.set(sx * 0.195, 1.135, 0.415);
       grp.rotation.y = sx * 0.3;
-      playerRoot.add(grp);
+      root.add(grp);
     }
+  }
 
-    // 手臂
+  function buildPlayerLimbs(root, armMat, handMat, legMat, footMat) {
     armL = new THREE.Group(); armR = new THREE.Group();
     for (const pair of [[armL, -1], [armR, 1]]) {
       const grp = pair[0], sx = pair[1];
-      const upper = new THREE.Mesh(GEO.armSeg, skinMat); upper.position.set(0, -0.13, 0); grp.add(upper);
-      const fore = new THREE.Mesh(GEO.armSeg, skinMat); fore.position.set(0, -0.25, 0.02); fore.scale.set(0.95, 0.95, 0.95); grp.add(fore);
-      const hand = new THREE.Mesh(GEO.hand, limbMat); hand.position.set(0, -0.38, 0.03); hand.scale.set(0.92, 0.95, 1.02); grp.add(hand);
+      const upper = new THREE.Mesh(GEO.armSeg, armMat); upper.position.set(0, -0.13, 0); grp.add(upper);
+      const fore = new THREE.Mesh(GEO.armSeg, armMat); fore.position.set(0, -0.25, 0.02); fore.scale.set(0.95, 0.95, 0.95); grp.add(fore);
+      const hand = new THREE.Mesh(GEO.hand, handMat); hand.position.set(0, -0.38, 0.03); hand.scale.set(0.92, 0.95, 1.02); grp.add(hand);
       grp.position.set(sx * 0.5, 0.93, 0.04);
       grp.rotation.z = sx * 0.52;
-      playerRoot.add(grp);
+      root.add(grp);
     }
-
-    // 短腿与大脚
     legL = new THREE.Group(); legR = new THREE.Group();
     for (const pair of [[legL, -1], [legR, 1]]) {
       const grp = pair[0], sx = pair[1];
-      const leg = new THREE.Mesh(GEO.legSeg, limbMat); leg.position.set(0, -0.12, 0); leg.scale.set(0.95, 1.25, 0.95); leg.castShadow = true; grp.add(leg);
-      const foot = new THREE.Mesh(GEO.foot, limbDark); foot.position.set(0, -0.255, 0.085); foot.scale.set(1.12, 0.56, 1.5); foot.castShadow = true; grp.add(foot);
+      const leg = new THREE.Mesh(GEO.legSeg, legMat); leg.position.set(0, -0.12, 0); leg.scale.set(0.95, 1.25, 0.95); leg.castShadow = true; grp.add(leg);
+      const foot = new THREE.Mesh(GEO.foot, footMat); foot.position.set(0, -0.255, 0.085); foot.scale.set(1.12, 0.56, 1.5); foot.castShadow = true; grp.add(foot);
       grp.position.set(sx * 0.21, 0.39, 0.02);
       grp.rotation.z = sx * 0.05;
-      playerRoot.add(grp);
+      root.add(grp);
     }
+  }
 
+  // ---- ① 小胖墩（原版）----
+  function buildMascotModel() {
+    const root = playerRoot;
+    const skinMat = mkLam(0xffc63a), creamMat = mkLam(0xffe9c0);
+    const limbMat = mkLam(0x9a9445), limbDark = mkLam(0x6f6a2c);
+    const darkMat = mkLam(0x24391a);
+    const irisMat = mkLam(0x71c43c, { emissive: 0x16300d });
+    const blushMat = mkBas(0xff9585, { transparent: true, opacity: 0.8 });
+    const mouthMat = mkBas(0x7a4218);
+    buildPlayerBody(root, skinMat, creamMat);
+    buildPlayerCheeks(root, blushMat, 0.975);
+    buildPlayerMouth(root, mouthMat, 0.97, 0.548);
+    buildPlayerEyes(root, darkMat, irisMat);
+    buildPlayerLimbs(root, skinMat, limbMat, limbMat, limbDark);
+  }
+
+  // ---- ② 粉兔兔 ----
+  function buildBunnyModel() {
+    const root = playerRoot;
+    const fur = mkLam(0xffa8c8);
+    const creamMat = mkLam(0xfff2e2);
+    const limbMat = mkLam(0xe982ad), limbDark = mkLam(0xc9628e);
+    const darkMat = mkLam(0x3a2a3c);
+    const irisMat = mkLam(0x7b6cf6, { emissive: 0x241a52 });
+    const blushMat = mkBas(0xff7aa6, { transparent: true, opacity: 0.72 });
+    const mouthMat = mkBas(0x9a4a66);
+    buildPlayerBody(root, fur, creamMat, [0.37, 0.43, 0.24]);
+    buildPlayerCheeks(root, blushMat, 0.955);
+    buildPlayerMouth(root, mouthMat, 0.96, 0.55);
+    buildPlayerEyes(root, darkMat, irisMat);
+
+    // 长耳朵
+    for (const sx of [-1, 1]) {
+      const grp = new THREE.Group();
+      const outer = new THREE.Mesh(GEO.ball, fur);
+      outer.scale.set(0.13, 0.44, 0.085); outer.position.y = 0.38; outer.castShadow = true; grp.add(outer);
+      const inner = new THREE.Mesh(GEO.ball, creamMat);
+      inner.scale.set(0.072, 0.33, 0.05); inner.position.set(0, 0.4, 0.05); grp.add(inner);
+      grp.position.set(sx * 0.17, 1.3, -0.03);
+      grp.rotation.z = -sx * 0.2; grp.rotation.x = -0.12;
+      grp.userData.baseX = -0.12;
+      root.add(grp);
+      playerEars.push(grp);
+    }
+    // 圆尾巴
+    const tail = new THREE.Group();
+    const tb = new THREE.Mesh(GEO.ball, creamMat); tb.scale.set(0.2, 0.19, 0.2); tb.castShadow = true; tail.add(tb);
+    tail.position.set(0, 0.52, -0.5);
+    tail.userData.baseX = 0;
+    root.add(tail); playerTail = tail;
+
+    buildPlayerLimbs(root, fur, limbMat, fur, limbDark);
+  }
+
+  // ---- ③ 小狐狸 ----
+  function buildFoxModel() {
+    const root = playerRoot;
+    const fur = mkLam(0xf27c3e), furDark = mkLam(0xc45a28);
+    const creamMat = mkLam(0xfff1dc);
+    const limbMat = mkLam(0x8a4a2a), limbDark = mkLam(0x5e3320);
+    const earInMat = mkLam(0xffd9b8);
+    const darkMat = mkLam(0x3a2418);
+    const irisMat = mkLam(0xffc94a, { emissive: 0x4a2e00 });
+    const noseMat = mkBas(0x33201a);
+    const blushMat = mkBas(0xff9a70, { transparent: true, opacity: 0.7 });
+    const mouthMat = mkBas(0x7a3a1c);
+    buildPlayerBody(root, fur, creamMat);
+    buildPlayerCheeks(root, blushMat, 0.93);
+
+    // 白色口鼻区 + 黑鼻头
+    const muzzle = new THREE.Mesh(GEO.ball, creamMat);
+    muzzle.position.set(0, 0.93, 0.435); muzzle.scale.set(0.21, 0.155, 0.17); root.add(muzzle);
+    const nose = new THREE.Mesh(GEO.ball, noseMat);
+    nose.position.set(0, 0.985, 0.588); nose.scale.set(0.06, 0.045, 0.05); root.add(nose);
+    buildPlayerMouth(root, mouthMat, 0.915, 0.556);
+    buildPlayerEyes(root, darkMat, irisMat);
+
+    // 三角耳朵（外耳 + 浅色内耳 + 深色耳尖）
+    const earGeo = tg(new THREE.ConeGeometry(0.17, 0.36, 4));
+    const earInGeo = tg(new THREE.ConeGeometry(0.09, 0.22, 4));
+    const earTipGeo = tg(new THREE.ConeGeometry(0.065, 0.13, 4));
+    for (const sx of [-1, 1]) {
+      const grp = new THREE.Group();
+      const outer = new THREE.Mesh(earGeo, fur); outer.position.y = 0.16; outer.scale.set(1, 1, 0.55); outer.castShadow = true; grp.add(outer);
+      const inner = new THREE.Mesh(earInGeo, earInMat); inner.position.set(0, 0.13, 0.048); inner.scale.set(1, 1, 0.45); grp.add(inner);
+      const tip = new THREE.Mesh(earTipGeo, furDark); tip.position.set(0, 0.3, 0); tip.scale.set(1, 1, 0.55); grp.add(tip);
+      grp.position.set(sx * 0.27, 1.34, 0.02);
+      grp.rotation.z = -sx * 0.28; grp.rotation.x = -0.06;
+      grp.userData.baseX = -0.06;
+      root.add(grp);
+      playerEars.push(grp);
+    }
+    // 蓬松大尾巴（橙毛 + 奶油色尾尖）
+    const tail = new THREE.Group();
+    const t1 = new THREE.Mesh(GEO.ball, fur); t1.scale.set(0.24, 0.24, 0.46); t1.position.set(0, 0.05, -0.3); t1.castShadow = true; tail.add(t1);
+    const t2 = new THREE.Mesh(GEO.ball, creamMat); t2.scale.set(0.175, 0.175, 0.24); t2.position.set(0, 0.14, -0.64); tail.add(t2);
+    tail.position.set(0, 0.55, -0.34);
+    tail.rotation.x = 0.36;
+    tail.userData.baseX = 0.36;
+    root.add(tail); playerTail = tail;
+
+    buildPlayerLimbs(root, fur, limbMat, fur, limbDark);
+  }
+
+  function disposePlayerParts() {
+    if (!playerRoot) return;
+    for (let i = playerRoot.children.length - 1; i >= 0; i--) {
+      const c = playerRoot.children[i];
+      c.traverse((o) => {
+        if (!o.isMesh) return;
+        if (o.geometry && o.geometry.userData && o.geometry.userData.temp) o.geometry.dispose();
+        const ms = Array.isArray(o.material) ? o.material : [o.material];
+        for (let j = 0; j < ms.length; j++) if (ms[j] && ms[j].userData && ms[j].userData.temp) ms[j].dispose();
+      });
+      playerRoot.remove(c);
+    }
+  }
+
+  function modelInfo(id) {
+    for (let i = 0; i < MODELS.length; i++) if (MODELS[i].id === id) return MODELS[i];
+    return MODELS[0];
+  }
+
+  function modelChipSVG(id) {
+    if (id === 'bunny') return '<svg viewBox="0 0 32 32" aria-hidden="true"><ellipse cx="11" cy="8" rx="3.4" ry="7" fill="#ffa6c8"/><ellipse cx="21" cy="8" rx="3.4" ry="7" fill="#ffa6c8"/><ellipse cx="11" cy="8.5" rx="1.4" ry="4.2" fill="#ffe0ec"/><ellipse cx="21" cy="8.5" rx="1.4" ry="4.2" fill="#fff2e2"/><ellipse cx="16" cy="20" rx="11" ry="9.5" fill="#ffa6c8"/><ellipse cx="16" cy="23" rx="5" ry="4" fill="#fff2e2"/><circle cx="12" cy="18.5" r="1.7" fill="#2e2233"/><circle cx="20" cy="18.5" r="1.7" fill="#2e2233"/><circle cx="11.5" cy="18" r="0.6" fill="#fff"/><circle cx="19.5" cy="18" r="0.6" fill="#fff"/></svg>';
+    if (id === 'fox') return '<svg viewBox="0 0 32 32" aria-hidden="true"><path d="M6 15 L7.5 4 L14 10 Z" fill="#f27c3e"/><path d="M26 15 L24.5 4 L18 10 Z" fill="#f27c3e"/><path d="M8 11.5 L8.4 6.8 L11.6 10 Z" fill="#ffd9b8"/><path d="M24 11.5 L23.6 6.8 L20.4 10 Z" fill="#ffd9b8"/><ellipse cx="16" cy="18" rx="11.5" ry="9.5" fill="#f27c3e"/><ellipse cx="16" cy="21.5" rx="6.4" ry="5.4" fill="#fff1dc"/><circle cx="12" cy="17" r="1.6" fill="#3a2418"/><circle cx="20" cy="17" r="1.6" fill="#3a2418"/><circle cx="11.5" cy="16.5" r="0.6" fill="#fff"/><circle cx="19.5" cy="16.5" r="0.6" fill="#fff"/><ellipse cx="16" cy="20" rx="1.9" ry="1.4" fill="#33201a"/></svg>';
+    return '<svg viewBox="0 0 32 32" aria-hidden="true"><path d="M16 4 C22 4 25 9 25 14 C27 17 28 21 27 25 C25 28 21 29 16 29 C11 29 7 28 5 25 C4 21 5 17 7 14 C7 9 10 4 16 4 Z" fill="#ffc63a"/><ellipse cx="16" cy="22" rx="6.4" ry="5.6" fill="#ffe9c0"/><ellipse cx="11.6" cy="14.5" rx="2" ry="2.6" fill="#274e1b"/><ellipse cx="20.4" cy="14.5" rx="2" ry="2.6" fill="#274e1b"/><circle cx="11.8" cy="14.6" r="1" fill="#0d140a"/><circle cx="20.2" cy="14.6" r="1" fill="#0d140a"/><circle cx="11.2" cy="13.8" r="0.55" fill="#fff"/><circle cx="19.6" cy="13.8" r="0.55" fill="#fff"/><path d="M14.2 19 Q16 20.4 17.8 19" stroke="#7a4218" stroke-width=".9" fill="none" stroke-linecap="round"/><circle cx="9.4" cy="18.4" r="1.3" fill="#ff9585" opacity=".75"/><circle cx="22.6" cy="18.4" r="1.3" fill="#ff9585" opacity=".75"/></svg>';
+  }
+
+  function syncModelUI() {
+    const row = document.getElementById('modelRow');
+    if (row) {
+      const chips = row.querySelectorAll('.model-chip');
+      for (let i = 0; i < chips.length; i++) chips[i].classList.toggle('on', chips[i].dataset.model === modelId);
+    }
+    const desc = document.getElementById('modelDesc');
+    if (desc) desc.textContent = modelInfo(modelId).desc;
+  }
+
+  function setPlayerModel(id) {
+    if (!playerRoot || !MODELS.some(m => m.id === id)) return;
+    modelId = id;
+    disposePlayerParts();
+    playerEars.length = 0; playerTail = null;
+    legL = legR = armL = armR = eyeL = eyeR = pupilL = pupilR = null;
+    if (id === 'bunny') buildBunnyModel();
+    else if (id === 'fox') buildFoxModel();
+    else buildMascotModel();
+    try { localStorage.setItem(MODEL_KEY, id); } catch (e) {}
+    syncModelUI();
+  }
+
+  function buildPlayer() {
+    playerMesh = new THREE.Group();
+    playerRoot = new THREE.Group();
+    playerMesh.add(playerRoot);
+    playerMesh.scale.setScalar(1.1);
+    setPlayerModel(modelId);
     scene.add(playerMesh);
   }
 
@@ -1414,6 +1644,35 @@
     return { x: ax, z: az };
   }
 
+  let jumpHotTimer = 0;
+  function setJumpBtnHot(on) {
+    if (!jumpBtn) return;
+    clearTimeout(jumpHotTimer);
+    jumpBtn.classList.toggle('hot', !!on);
+    if (on) jumpHotTimer = setTimeout(() => { if (jumpBtn) jumpBtn.classList.remove('hot'); }, JUMP_DBL_WINDOW * 1000);
+  }
+
+  // 跳跃：单击普通跳；双击（JUMP_DBL_WINDOW 内连按两次）触发强化跳，跳得更高（仅双击有效，长按无效）
+  function doJump() {
+    if (state !== 'playing') return;
+    const now = performance.now() / 1000;
+    if (P.y <= 0.0001 && P.vy <= 0) {
+      P.y = 0.001; P.vy = JUMP_V; P.jumpsUsed = 1; P.jumpPressAt = now; P.landK = 0;
+      spawnBurst(P.x, 0.12, P.z, '#efe4ff', 4, 1.6, 0.3, 0.3, 2.4);
+      SFX.jump();
+      setJumpBtnHot(true);
+      return;
+    }
+    if (P.jumpsUsed === 1 && now - P.jumpPressAt >= 0 && now - P.jumpPressAt <= JUMP_DBL_WINDOW) {
+      P.vy = JUMP_BOOST_V; P.jumpsUsed = 2;
+      spawnBurst(P.x, P.y + 0.5, P.z, '#ffe08a', 8, 2.6, 0.42, 0.42, 0);
+      spawnBurst(P.x, P.y + 0.5, P.z, '#7be0ff', 5, 2.1, 0.36, 0.34, 0);
+      SFX.jump2();
+      setJumpBtnHot(false);
+      if (jumpBtn) { jumpBtn.classList.remove('boost'); void jumpBtn.offsetWidth; jumpBtn.classList.add('boost'); }
+    }
+  }
+
   function updatePlaying(dt) {
     elapsed += dt;
     P.hurtCd = Math.max(0, P.hurtCd - dt);
@@ -1444,6 +1703,19 @@
       }
     }
     P.moveBlend += ((moving ? 1 : 0) - P.moveBlend) * Math.min(1, dt * 11);
+
+    // ----- 跳跃物理 -----
+    P.landK = Math.max(0, P.landK - dt * 4.5);
+    if (P.y > 0 || P.vy > 0) {
+      P.vy -= GRAVITY * dt;
+      P.y += P.vy * dt;
+      if (P.y <= 0) {
+        P.y = 0; P.vy = 0; P.jumpsUsed = 0; P.landK = 1;
+        setJumpBtnHot(false);
+        spawnBurst(P.x, 0.1, P.z, '#efe4ff', 5, 1.8, 0.34, 0.3, 2.6);
+        SFX.land();
+      }
+    }
 
     // ----- 自动攻击 -----
     if (P.fireT <= 0) {
@@ -1521,6 +1793,8 @@
     if (P.hurtCd <= 0) {
       for (let i = 0; i < enemies.length; i++) {
         const e = enemies[i];
+        // 跳得够高可以越过怪物：普通怪约 0.62 米即可，精英怪要双击强化跳才能越过
+        if (P.y > (e.elite ? 1.9 : 0.62)) continue;
         const dx = P.x - e.x, dz = P.z - e.z, rr = e.r + 0.62;
         if (dx * dx + dz * dz < rr * rr) {
           hurtPlayer(e.dmg, e);
@@ -1650,20 +1924,47 @@
   // ======================================================================
   function applyPlayerAnim(dt) {
     const ml = P.moveBlend, ph = P.walkPhase;
-    playerMesh.position.set(P.x, 0, P.z);
+    const ay = P.y || 0;
+    playerMesh.position.set(P.x, ay, P.z);
     playerMesh.rotation.y = P.yaw;
     const bob = Math.abs(Math.sin(ph)) * 0.085 * ml + Math.sin(worldTime * 2.2) * 0.018 * (1 - ml);
     playerRoot.position.y = bob;
     playerRoot.rotation.z = Math.sin(ph) * 0.075 * ml;
-    playerRoot.rotation.x = 0.12 * ml;
+    playerRoot.rotation.x = 0.12 * ml + (ay > 0.02 ? clamp(P.vy * 0.014, -0.12, 0.12) : 0);
     const k = P.kick;
-    playerRoot.scale.set(1 + k * 0.05, 1 - k * 0.055, 1 + k * 0.05);
+    // 跳跃拉伸 / 落地挤压
+    const stretch = ay > 0.02 ? clamp(P.vy * 0.022, -0.1, 0.15) : 0;
+    const sq = P.landK * P.landK;
+    playerRoot.scale.set(
+      1 + k * 0.05 + sq * 0.15 - stretch * 0.55,
+      1 - k * 0.055 - sq * 0.2 + stretch,
+      1 + k * 0.05 + sq * 0.15 - stretch * 0.55
+    );
     legL.rotation.x = Math.sin(ph) * 0.95 * ml;
     legR.rotation.x = -Math.sin(ph) * 0.95 * ml;
     armL.rotation.x = -Math.sin(ph) * 0.85 * ml;
     armR.rotation.x = Math.sin(ph) * 0.85 * ml;
     armL.rotation.z = -0.52 - Math.sin(worldTime * 1.8) * 0.05 - ml * 0.12;
     armR.rotation.z = 0.52 + Math.sin(worldTime * 1.8) * 0.05 + ml * 0.12;
+    if (ay > 0.02) {
+      // 腾空姿势：收腿、张臂
+      const t = clamp(ay / 1.05, 0, 1);
+      legL.rotation.x = -0.75 * t;
+      legR.rotation.x = 0.5 * t;
+      armL.rotation.x = -0.3 * t; armR.rotation.x = -0.3 * t;
+      armL.rotation.z = -0.52 - 0.9 * t; armR.rotation.z = 0.52 + 0.9 * t;
+    }
+    // 耳朵与尾巴：走路摆动、跳跃时随速度飘动
+    const flop = clamp(-P.vy * 0.055, -0.32, 0.5);
+    for (let i = 0; i < playerEars.length; i++) {
+      const ear = playerEars[i];
+      ear.rotation.x = ear.userData.baseX + flop + Math.sin(ph * 2 + i * 1.1) * 0.07 * ml + Math.sin(worldTime * 2.4 + i * 1.7) * 0.03;
+    }
+    if (playerTail) {
+      const wag = 0.4 + 0.6 * ml + (ay > 0.02 ? 0.8 : 0);
+      playerTail.rotation.y = Math.sin(worldTime * (3.0 + 3.2 * ml) + ph * 0.5) * 0.4 * wag;
+      playerTail.rotation.x = (playerTail.userData.baseX || 0) + flop * 0.55 + Math.sin(worldTime * 5 + ph) * 0.05;
+    }
   }
 
   function updateFace(dt) {
@@ -1679,7 +1980,7 @@
   }
 
   function updateMenu(dt) {
-    P.x = 0; P.z = 0;
+    P.x = 0; P.z = 0; P.y = 0; P.vy = 0; P.jumpsUsed = 0; P.landK = 0;
     const targetYaw = 0.42 + Math.sin(worldTime * 0.32) * 0.55;
     let dy = ((targetYaw - P.yaw + Math.PI * 3) % (Math.PI * 2)) - Math.PI;
     P.yaw += dy * Math.min(1, dt * 2.2);
@@ -1723,7 +2024,7 @@
     } else {
       const s = (aspect < 0.9 ? 1.6 : aspect < 1.3 ? 1.2 : 1) * (state === 'won' || state === 'lost' ? 1.08 : 1);
       dx = P.x; dy = 6.7 * s; dz = P.z + 10.0 * s;
-      tx = P.x; ty = 1.05; tz = P.z;
+      tx = P.x; ty = 1.05 + P.y * 0.28; tz = P.z;
     }
     const k = 1 - Math.exp(-dt * (state === 'menu' || state === 'loading' ? 2.8 : 6));
     camPos.x += (dx - camPos.x) * k; camPos.y += (dy - camPos.y) * k; camPos.z += (dz - camPos.z) * k;
@@ -1793,19 +2094,26 @@
   }
 
   function showMenu() {
+    const cur = modelInfo(modelId);
     showOverlay('menu',
       `<div class="panel menu-panel">
         <div class="kicker">3D · 轻肉鸽生存</div>
         <h1>荒原<span>幸存者</span><em>3D</em></h1>
-        <p class="lead">操控黄色小胖墩，在黄昏荒原上<b>自动攻击</b>涌来的怪物。收集经验、升级祝福，撑过 <b>3 分钟</b> 就能通关！</p>
-        <div class="ctrl-row">
-          <span class="kbd-hint"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> / 方向键 移动</span>
-          <span class="kbd-hint"><kbd>P</kbd> 暂停</span>
-          <span class="kbd-hint"><kbd>1</kbd><kbd>2</kbd><kbd>3</kbd> 选祝福</span>
-          <span class="touch-hint">任意位置按住拖动移动 · 自动攻击</span>
+        <p class="lead">挑一位主角，在黄昏荒原上<b>自动攻击</b>涌来的怪物。收集经验、升级祝福，撑过 <b>3 分钟</b> 就能通关！</p>
+        <div class="model-pick">
+          <div class="model-label"><b>选择主角（仅外观不同）</b><span id="modelDesc">${cur.desc}</span></div>
+          <div class="model-row" id="modelRow">
+            ${MODELS.map(m => `<button class="model-chip${m.id === modelId ? ' on' : ''}" type="button" data-model="${m.id}" title="${m.desc}">${modelChipSVG(m.id)}<span>${m.name}</span></button>`).join('')}
+          </div>
         </div>
         <div class="btn-row"><button class="btn" type="button" data-act="start">开始游戏</button></div>
         <div class="best">${bestLine()}</div>
+        <div class="ctrl-row">
+          <span class="kbd-hint"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> / 方向键 移动</span>
+          <span class="kbd-hint"><kbd>空格</kbd> 跳跃（连按跳更高）</span>
+          <span class="kbd-hint"><kbd>P</kbd> 暂停 · <kbd>1</kbd><kbd>2</kbd><kbd>3</kbd> 选祝福</span>
+          <span class="touch-hint">按住拖动移动 · 右下角跳跃（连点跳更高）</span>
+        </div>
       </div>`);
   }
 
@@ -1853,6 +2161,8 @@
     P.walkPhase = 0; P.moveBlend = 0; P.kick = 0; P.dustT = 0;
     P.xp = 0; P.level = 1; P.xpNext = 5; P.pendingLv = 0; P.bladePhase = 0;
     P.lookX = 0; P.lookY = 0; P.blinkT = 0; P.blinkNext = 2.5;
+    P.y = 0; P.vy = 0; P.jumpsUsed = 0; P.jumpPressAt = -9; P.landK = 0;
+    setJumpBtnHot(false);
     for (let i = 0; i < enemies.length; i++) {
       const e = enemies[i];
       scene.remove(e.group);
@@ -1895,6 +2205,7 @@
   function pauseGame() {
     if (state !== 'playing') return;
     joyEnd();
+    setJumpBtnHot(false);
     setState('paused');
     showPause();
   }
@@ -2003,6 +2314,15 @@
     window.addEventListener('orientationchange', () => { setTimeout(onResize, 350); onResize(); });
 
     overlay.addEventListener('click', (e) => {
+      const chip = e.target.closest('[data-model]');
+      if (chip) {
+        if (state !== 'menu' || chip.dataset.model === modelId) return;
+        setPlayerModel(chip.dataset.model);
+        P.kick = 1; P.landK = 0.6;
+        spawnBurst(0, 1.0, 0, modelInfo(modelId).color, 12, 3.2, 0.5, 0.5);
+        SFX.select();
+        return;
+      }
       const btn = e.target.closest('[data-act]'); if (!btn) return;
       const act = btn.dataset.act;
       if (act === 'start' || act === 'restart') {
@@ -2024,6 +2344,9 @@
     });
     rotateDismiss.addEventListener('click', () => { rotateDismissed = true; updateRotateHint(); });
     retryBtn.addEventListener('click', () => location.reload());
+    jumpBtn.addEventListener('pointerdown', (e) => { e.preventDefault(); e.stopPropagation(); doJump(); jumpBtn.blur(); });
+    jumpBtn.addEventListener('click', (e) => { e.preventDefault(); });
+    jumpBtn.addEventListener('contextmenu', (e) => e.preventDefault());
 
     window.addEventListener('pointerdown', joyStart, { passive: false });
     window.addEventListener('pointermove', joyMove, { passive: false });
@@ -2042,6 +2365,8 @@
         if (state === 'playing' || state === 'paused' || state === 'won' || state === 'lost') { SFX.unlock(); startGame(); }
       } else if (c === 'KeyM') {
         SFX.toggle(); muteBtn.classList.toggle('muted', SFX.muted);
+      } else if (state === 'playing' && (c === 'Space' || c === 'KeyJ')) {
+        doJump();
       } else if (state === 'levelup') {
         if (c === 'Digit1' || c === 'Numpad1') pickCard(0);
         else if (c === 'Digit2' || c === 'Numpad2') pickCard(1);
@@ -2152,7 +2477,8 @@
     get state() { return state; }, get P() { return P; }, get S() { return S; },
     get enemies() { return enemies; }, get projs() { return projs; }, get gems() { return gems; },
     get elapsed() { return elapsed; }, get kills() { return kills; }, get taken() { return taken; },
-    start: startGame, menu: backToMenu, pick: pickCard, finish: finishRun,
+    start: startGame, menu: backToMenu, pick: pickCard, finish: finishRun, jump: doJump, setModel: setPlayerModel,
+    get modelId() { return modelId; }, get models() { return MODELS; },
     setTime(t) { elapsed = t; }, setHp(v) { P.hp = v; }
   };
   window.__BOT__ = false;
