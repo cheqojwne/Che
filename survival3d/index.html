@@ -248,6 +248,55 @@
   @keyframes jumpBoost{0%{transform:scale(1.16)}100%{transform:scale(1)}}
   @media (prefers-reduced-motion:reduce){.jump-btn.hot,.jump-btn.boost{animation:none}}
 
+  /* ---------- 大招按钮 ---------- */
+  .ult-btn{
+    position:fixed;right:calc(max(22px,env(safe-area-inset-right)) + 90px);bottom:calc(46px + env(safe-area-inset-bottom));z-index:5;
+    width:76px;height:76px;border-radius:50%;padding:0;cursor:pointer;
+    display:none;flex-direction:column;align-items:center;justify-content:center;gap:1px;
+    color:#fff;font-weight:800;font-size:12.5px;letter-spacing:1px;
+    background:radial-gradient(circle at 35% 28%, #e4d9ff, #8f72ff 62%, #5a3fdc);
+    border:2px solid rgba(255,255,255,.62);
+    box-shadow:0 8px 22px rgba(0,0,0,.4), inset 0 1px 0 rgba(255,255,255,.6);
+    touch-action:none;-webkit-user-select:none;user-select:none;overflow:hidden;
+    transition:transform .1s ease,filter .15s ease;
+  }
+  body.state-playing .ult-btn{display:flex}
+  .ult-btn:active{transform:scale(.93)}
+  .ult-btn .ult-ico{display:block;width:24px;height:24px;position:relative;z-index:1;transition:opacity .15s ease}
+  .ult-btn .ult-ico svg{width:100%;height:100%;display:block;filter:drop-shadow(0 1px 2px rgba(0,0,0,.35))}
+  .ult-btn .ult-txt{position:relative;z-index:1;font-size:12.5px;line-height:1.1;text-shadow:0 1px 4px rgba(0,0,0,.55);transition:opacity .15s ease}
+  .ult-btn .ult-key{
+    position:absolute;top:6px;right:7px;z-index:2;min-width:17px;padding:1px 4px;border-radius:6px;
+    background:rgba(8,10,26,.62);border:1px solid rgba(255,255,255,.35);color:#fff;font-size:10px;line-height:1.35;text-align:center;
+  }
+  body.touch .ult-btn .ult-key{display:none}
+  .ult-btn .ult-cd{
+    position:absolute;inset:0;border-radius:50%;z-index:0;pointer-events:none;
+    background:conic-gradient(rgba(5,7,20,.78) calc(var(--rem,0) * 1turn), transparent 0);
+  }
+  .ult-btn .ult-num{
+    position:absolute;inset:0;z-index:3;display:none;align-items:center;justify-content:center;
+    font-size:21px;font-weight:800;color:#fff;letter-spacing:0;text-shadow:0 2px 6px rgba(0,0,0,.8);font-variant-numeric:tabular-nums;
+  }
+  .ult-btn.cool .ult-num{display:flex}
+  .ult-btn.cool .ult-ico{opacity:.28}
+  .ult-btn.cool .ult-txt{opacity:.55}
+  .ult-btn.cool{filter:saturate(.5) brightness(.86)}
+  .ult-btn.ready{animation:ultReady 1.7s ease-in-out infinite}
+  .ult-btn.ready.alt{background:radial-gradient(circle at 35% 28%, #e6fbff, #57c8ff 60%, #1f6fd6);color:#06213f}
+  .ult-btn.ready.alt .ult-txt{text-shadow:0 1px 2px rgba(255,255,255,.55)}
+  .ult-btn.active{background:radial-gradient(circle at 35% 28%, #d6f6ff, #37b6ff 58%, #1756d8);animation:ultActive .5s ease-in-out infinite alternate;filter:none}
+  .ult-btn.active .ult-num{display:flex;font-size:19px}
+  .ult-btn.active .ult-ico,.ult-btn.active .ult-txt{opacity:.22}
+  @keyframes ultReady{0%,100%{box-shadow:0 0 0 0 rgba(160,140,255,0),0 8px 22px rgba(0,0,0,.4), inset 0 1px 0 rgba(255,255,255,.6)}50%{box-shadow:0 0 0 7px rgba(160,140,255,.28),0 8px 26px rgba(120,100,255,.55), inset 0 1px 0 rgba(255,255,255,.6)}}
+  @keyframes ultActive{from{box-shadow:0 0 0 0 rgba(110,210,255,.55),0 8px 22px rgba(0,0,0,.4)}to{box-shadow:0 0 0 10px rgba(110,210,255,0),0 8px 26px rgba(60,160,255,.65)}}
+  @media (prefers-reduced-motion:reduce){.ult-btn.ready,.ult-btn.active{animation:none}}
+  #freezeFx{
+    position:fixed;inset:0;z-index:2;pointer-events:none;opacity:0;
+    background:radial-gradient(ellipse at center, rgba(130,225,255,0) 40%, rgba(130,225,255,.5) 100%);
+    box-shadow:inset 0 0 140px rgba(140,230,255,.6);
+  }
+
   /* ---------- 竖屏提示 ---------- */
   .rotate-hint{
     position:fixed;inset:0;z-index:40;display:none;flex-direction:column;align-items:center;justify-content:center;gap:14px;
@@ -330,6 +379,11 @@
     .jump-btn{width:64px;height:64px;font-size:11.5px;bottom:calc(36px + env(safe-area-inset-bottom));right:max(16px,env(safe-area-inset-right))}
     .jump-btn svg{width:19px;height:19px}
     .jump-btn.hot::after{bottom:-18px;font-size:10px}
+    .ult-btn{width:64px;height:64px;font-size:11.5px;bottom:calc(36px + env(safe-area-inset-bottom));right:calc(max(16px,env(safe-area-inset-right)) + 76px)}
+    .ult-btn .ult-ico{width:19px;height:19px}
+    .ult-btn .ult-txt{font-size:11.5px}
+    .ult-btn .ult-num{font-size:17px}
+    .ult-btn.active .ult-num{font-size:16px}
   }
   @media (max-height:380px){
     .rotate-hint h2{font-size:19px}
@@ -340,6 +394,7 @@
 <body class="state-loading" data-state="loading">
   <canvas id="game"></canvas>
   <div id="hurtFx"></div>
+  <div id="freezeFx"></div>
 
   <div class="hud" id="hud">
     <div class="hud-top">
@@ -378,6 +433,13 @@
   </div>
 
   <div class="joy" id="joy"><i id="joyKnob"></i></div>
+  <button class="ult-btn" id="ultBtn" type="button" aria-label="大招（E）" title="大招（E）">
+    <span class="ult-cd" id="ultCd"></span>
+    <span class="ult-ico" aria-hidden="true"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M13.2 2 4.6 13.4h5.9L9.3 22l9.9-12.6h-6.3L13.2 2z"/></svg></span>
+    <span class="ult-txt" id="ultTxt">大招</span>
+    <span class="ult-key kbd-hint">E</span>
+    <span class="ult-num" id="ultNum"></span>
+  </button>
   <button class="jump-btn" id="jumpBtn" type="button" aria-label="跳跃（连点跳更高）" title="跳跃（连点跳更高）">
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 19V5"/><path d="M5.5 11.5L12 5l6.5 6.5"/></svg>
     <span>跳跃</span>
@@ -422,13 +484,25 @@
   const BEST_KEY = 'survival3d-best-v1';
   const MUTE_KEY = 'survival3d-mute';
   const MODEL_KEY = 'survival3d-model-v1';
-  const GAME_VER = 'v1.4';           // 发布新版本时改这里：菜单会显示，旧缓存页面也会自动检测更新
+  const GAME_VER = 'v1.5';           // 发布新版本时改这里：菜单会显示，旧缓存页面也会自动检测更新
 
   // 跳跃手感
   const GRAVITY = 26;            // 重力加速度
   const JUMP_V = 7.8;            // 单击跳跃初速度（最高约 1.17）
   const JUMP_BOOST_V = 9.9;      // 双击强化跳初速度（最高约 2.7）
   const JUMP_DBL_WINDOW = 0.34;  // 秒：两次按下间隔在此之内才会触发强化跳（仅双击有效）
+
+  // 大招与道具（伤害随 S.dmg / S.fireRate 成长，冷却按怪物血量与 3 分钟节奏调过平衡）
+  const ULT = {
+    boy: { dur: 5.0, cd: 24.0, slashRate: 1.55, dmgMul: 2.6, radius: 3.1 },          // 少年：5 秒近战双刀，360° 斩击
+    girlKick: { cd: 14.0, dmgMul: 5.0, hpPct: 0.35, splashR: 2.2, splashMul: 1.6 },  // 少女地面：瞬移飞踢（小怪秒杀 / 大怪重创）
+    girlSlam: { cd: 22.0, dmgMul: 5.5, radius: 4.6, diveDur: 0.18 }                   // 少女二连跳空中：俯冲砸地（冷却必须 > 飞踢）
+  };
+  const FREEZE_DUR = 4.0;          // 冰冻石：冻结全场怪物秒数
+  const PICKUP_MAX = 3;            // 场上道具池大小（同时最多存在 2 个）
+  const PICKUP_LIFE = 26;          // 道具存在秒数（最后 4 秒闪烁消失）
+  const PICKUP_RATE = { magnet: 0.5 };
+  const PICKUP_EVERY = [15, 22];   // 道具刷新间隔区间（秒）
 
   // 触屏设备判断（用于文案、性能和摇杆）
   const IS_TOUCH = (() => {
@@ -495,6 +569,7 @@
   const timeText = $('timeText'), lvlText = $('lvlText'), killText = $('killText');
   const xpFill = $('xpFill'), xpText = $('xpText'), lvlChip = $('lvlChip');
   const pauseBtn = $('pauseBtn'), muteBtn = $('muteBtn'), jumpBtn = $('jumpBtn');
+  const ultBtn = $('ultBtn'), ultCdEl = $('ultCd'), ultTxtEl = $('ultTxt'), ultNumEl = $('ultNum'), freezeFx = $('freezeFx');
   const joyEl = $('joy'), joyKnob = $('joyKnob');
   const toastEl = $('toast');
   const overlay = $('overlay'), cardsOverlay = $('cardsOverlay'), cardsEl = $('cards');
@@ -511,7 +586,8 @@
   let glbMode = false;        // 当前主角是否使用 GLB 模型
   let GLOW_TEX;
   const GEO = {}, MAT = {};
-  const enemies = [], projs = [], gems = [], parts = [], blades = [], obstacles = [], fadeObjs = [], shocks = [];
+  const enemies = [], projs = [], gems = [], parts = [], blades = [], obstacles = [], fadeObjs = [], shocks = [], pickups = [], boyBlades = [];
+  let boyUltG = null;
   let SNACKS = [], shockCursor = 0;
 
   let state = 'loading';
@@ -521,6 +597,7 @@
   let camShake = 0, vignette = 0, aimX = 0, aimZ = 0;
   let gemCursor = 0, partCursor = 0, lastHitSfx = 0, lastGemSfx = 0;
   let toastTimer = 0, hudCache = {}, rotateDismissed = false, last = 0;
+  let freezeT = 0, freezeFlash = 0, pickupTimer = 12;
   let worldTime = 0;
 
   const P = {
@@ -528,6 +605,7 @@
     dustT: 0, xp: 0, level: 1, xpNext: 5, pendingLv: 0, bladePhase: 0, lookX: 0, lookY: 0,
     blinkT: 0, blinkNext: 2.5, y: 0, vy: 0, jumpsUsed: 0, jumpPressAt: -9, landK: 0
   };
+  const ult = { cd: 0, cdMax: 0, active: 0, spin: 0, slam: null };   // 大招状态：冷却 / 少年双刀剩余秒数 / 少女砸地俯冲
   const keys = Object.create(null);
   const joy = { id: null, ox: 0, oy: 0, x: 0, y: 0 };
 
@@ -590,6 +668,13 @@
       jump2() { tone(440, 820, 0.11, 'triangle', 0.055, 0); tone(680, 1120, 0.14, 'triangle', 0.045, 0.05); },
       land() { tone(150, 85, 0.08, 'sine', 0.04, 0); },
       select() { tone(660, 990, 0.1, 'triangle', 0.05, 0); },
+      slash() { tone(1150, 260, 0.09, 'sawtooth', 0.028, 0); },
+      ultBoy() { tone(300, 960, 0.18, 'sawtooth', 0.05, 0); tone(880, 1760, 0.22, 'triangle', 0.055, 0.05); tone(1320, 2640, 0.2, 'sine', 0.035, 0.1); },
+      kick() { tone(190, 70, 0.15, 'square', 0.06, 0); tone(920, 320, 0.09, 'triangle', 0.045, 0.01); },
+      slam() { tone(130, 38, 0.42, 'sawtooth', 0.09, 0); tone(320, 80, 0.3, 'square', 0.05, 0.02); tone(900, 180, 0.2, 'triangle', 0.04, 0); },
+      magnet() { [420, 620, 900, 1320].forEach((f, i) => tone(f, f * 1.18, 0.09, 'sine', 0.045, i * 0.055)); },
+      freeze() { [1500, 1120, 840, 560].forEach((f, i) => tone(f, f * 0.86, 0.12, 'triangle', 0.045, i * 0.05)); tone(2300, 1700, 0.34, 'sine', 0.024, 0.02); },
+      ultReady() { tone(880, 880, 0.07, 'sine', 0.026, 0); tone(1320, 1320, 0.11, 'sine', 0.026, 0.07); },
       toggle() {
         muted = !muted;
         try { localStorage.setItem(MUTE_KEY, muted ? '1' : '0'); } catch (e) {}
@@ -928,6 +1013,30 @@
     return mergeColored(parts);
   }
 
+  // 道具「磁铁」：红白马蹄形磁铁（U 形环 + 两条直臂 + 银色磁极）
+  function buildMagnetGeo() {
+    const R = 0.24, tube = 0.085, parts = [];
+    const tor = new THREE.TorusGeometry(R, tube, 8, 18, Math.PI);
+    parts.push({ geo: tor, color: 0xff4f63, pos: [0, 0.34, 0] });
+    parts.push({ geo: new THREE.CylinderGeometry(tube, tube, 0.26, 8), color: 0xff4f63, pos: [-R, 0.21, 0] });
+    parts.push({ geo: new THREE.CylinderGeometry(tube, tube, 0.26, 8), color: 0xff4f63, pos: [R, 0.21, 0] });
+    parts.push({ geo: new THREE.CylinderGeometry(tube * 1.06, tube * 1.06, 0.14, 8), color: 0xf3f7ff, pos: [-R, 0.07, 0] });
+    parts.push({ geo: new THREE.CylinderGeometry(tube * 1.06, tube * 1.06, 0.14, 8), color: 0xf3f7ff, pos: [R, 0.07, 0] });
+    parts.push({ geo: new THREE.SphereGeometry(0.05, 8, 6), color: 0xffa0ab, pos: [0, 0.58, 0] });
+    return mergeColored(parts);
+  }
+
+  // 道具「冰冻石」：冰蓝晶簇 + 白色雪花十字
+  function buildFreezeGeo() {
+    return mergeColored([
+      { geo: new THREE.OctahedronGeometry(0.25, 0), color: 0xc8f3ff, scale: [1, 1.45, 1], pos: [0, 0.3, 0] },
+      { geo: new THREE.OctahedronGeometry(0.14, 0), color: 0xf2fdff, scale: [1, 1.35, 1], pos: [0.25, 0.16, 0.06], rot: [0.2, 0, -0.5] },
+      { geo: new THREE.OctahedronGeometry(0.12, 0), color: 0x8fdcff, scale: [1, 1.35, 1], pos: [-0.23, 0.14, -0.05], rot: [0, 0.4, 0.55] },
+      { geo: new THREE.BoxGeometry(0.045, 0.56, 0.045), color: 0xffffff, pos: [0, 0.3, 0], rot: [0, 0.6, 0] },
+      { geo: new THREE.BoxGeometry(0.56, 0.045, 0.045), color: 0xffffff, pos: [0, 0.3, 0], rot: [0, 0.6, 0.6] }
+    ]);
+  }
+
   // 把非索引几何体按面写入顶点颜色，得到「切面宝石」式的明暗块面
   function paintFaces(g, h, cTop, cMid, cBot, cDeep) {
     const p = g.attributes.position, n = p.count;
@@ -976,6 +1085,9 @@
     SNACKS = buildSnackProtos();
     GEO.boomerang = buildBoomerangGeo();
     GEO.shock = new THREE.RingGeometry(0.82, 1.0, 32).rotateX(-Math.PI / 2);
+    GEO.magnet = buildMagnetGeo();
+    GEO.freezeStone = buildFreezeGeo();
+    GEO.pickRing = new THREE.TorusGeometry(0.5, 0.03, 6, 28).rotateX(Math.PI / 2);
 
     // ---------- 几何体 ----------
     const sphere = (r, ws, hs) => new THREE.SphereGeometry(r, ws || 10, hs || 8);
@@ -1141,6 +1253,38 @@
       m.visible = false; scene.add(m);
       shocks.push({ mesh: m, life: 0, max: 0.34, r: 2 });
     }
+
+    // 道具池：磁铁 / 冰冻石（各自带辉光、光柱与地面光环）
+    for (let i = 0; i < PICKUP_MAX; i++) {
+      const g = new THREE.Group();
+      const mag = new THREE.Group(), frz = new THREE.Group();
+      const magCore = new THREE.Mesh(GEO.magnet, MAT.vcol); magCore.scale.setScalar(1.3); magCore.rotation.set(-0.22, 0, 0.12);
+      const magGlow = glowSprite(0xff6b7d, 1.7, 0.55);
+      const magBeam = glowSprite(0xff6b7d, 1, 0.2); magBeam.scale.set(0.5, 3.2, 1); magBeam.position.y = 1.15;
+      const magRing = new THREE.Mesh(GEO.pickRing, bas(0xff8a9a, { transparent: true, opacity: 0.55, blending: THREE.AdditiveBlending, depthWrite: false }));
+      magRing.position.y = -0.44;
+      mag.add(magCore); mag.add(magGlow); mag.add(magBeam); mag.add(magRing);
+      const frzCore = new THREE.Mesh(GEO.freezeStone, MAT.vcol); frzCore.scale.setScalar(1.3);
+      const frzGlow = glowSprite(0x7fdcff, 1.95, 0.6);
+      const frzBeam = glowSprite(0x7fdcff, 1, 0.22); frzBeam.scale.set(0.5, 3.2, 1); frzBeam.position.y = 1.15;
+      const frzRing = new THREE.Mesh(GEO.pickRing, bas(0x9fe8ff, { transparent: true, opacity: 0.6, blending: THREE.AdditiveBlending, depthWrite: false }));
+      frzRing.position.y = -0.44;
+      frz.add(frzCore); frz.add(frzGlow); frz.add(frzBeam); frz.add(frzRing);
+      mag.visible = false; frz.visible = false;
+      g.add(mag); g.add(frz); g.visible = false; scene.add(g);
+      pickups.push({ active: false, kind: 'magnet', mesh: g, mag, frz, x: 0, z: 0, t: 0, life: 0 });
+    }
+    // 少年大招：环绕近战双刀
+    boyUltG = new THREE.Group();
+    for (let i = 0; i < 2; i++) {
+      const b = new THREE.Group();
+      const m = new THREE.Mesh(GEO.boomerang, MAT.vcol); m.scale.setScalar(1.55);
+      const gl = glowSprite(0x8fe8ff, 2.0, 0.7);
+      b.add(m); b.add(gl);
+      boyUltG.add(b); boyBlades.push({ g: b, mesh: m, glow: gl });
+    }
+    boyUltG.visible = false;
+    scene.add(boyUltG);
 
     // 玩家脚下光环
     ring = new THREE.Mesh(
@@ -1458,8 +1602,8 @@
   //  原来的小胖墩 / 粉兔兔 / 小狐狸已缩小后改为游戏里的怪物
   // ======================================================================
   const MODELS = [
-    { id: 'girl', name: '金发少女', desc: '金色侧马尾 · 青蓝短外套 · 投掷零食炸弹（范围伤害）', color: '#ffd36b', scale: 1.0 },
-    { id: 'boy',  name: '白发少年', desc: '银白刺猬头 · 蓝黑长外套 · 回旋双刀（飞出折返）', color: '#bfe3ff', scale: 1.0 }
+    { id: 'girl', name: '金发少女', desc: '金色侧马尾 · 投掷零食炸弹（范围伤害）· 大招：瞬移飞踢（小怪秒杀）/ 二段跳空中砸地', color: '#ffd36b', scale: 1.0 },
+    { id: 'boy',  name: '白发少年', desc: '银白刺猬头 · 回旋双刀（飞出折返）· 大招：5 秒近战双刀爆发', color: '#bfe3ff', scale: 1.0 }
   ];
   let modelId = 'girl';
   try {
@@ -2355,13 +2499,19 @@
     group.position.set(pos.x, 0.01, pos.z);
     scene.add(group);
     const elite = kind === 'elite';
+    // 被冰冻石冻住时的霜蓝辉光（默认隐藏）
+    const kSc = elite ? 1.9 : 1;
+    const frost = glowSprite(0x9fe8ff, Math.max(1.5, d.r * 2.7) / kSc, 0);
+    frost.position.y = (0.5 + d.r * 0.7) / kSc;
+    frost.visible = false;
+    group.add(frost);
     const hpScale = elite ? (1 + elapsed / 160) : (1 + elapsed / 95);
     const e = {
       kind, group, x: pos.x, z: pos.z, r: d.r, dmg: d.dmg, xp: d.xp,
       hp: Math.round(d.hp * hpScale), maxHp: Math.round(d.hp * hpScale),
       speed: d.speed * (0.92 + Math.random() * 0.16),
       phase: Math.random() * 6.28, wob: Math.random() * 6.28,
-      hitT: 0, orbCd: 0, dead: false, elite, spawnT: 0,
+      hitT: 0, orbCd: 0, dead: false, elite, spawnT: 0, frost, frozen: 0,
       baseScale: elite ? 1.9 : 1,
       wingR: group.userData.wingR || null, wingL: group.userData.wingL || null,
       aura: group.userData.aura || null, bar: null, barFill: null
@@ -2482,8 +2632,9 @@
     if (crit) spawnBurst(x, 0.85, z, '#fff6c2', 3, 4.4, 0.38, 0.45);
   }
 
-  function spawnShock(x, z, radius, color) {
+  function spawnShock(x, z, radius, color, life) {
     const sh = shocks[shockCursor]; shockCursor = (shockCursor + 1) % shocks.length;
+    sh.max = life || 0.34;
     sh.life = sh.max; sh.r = radius;
     sh.mesh.visible = true;
     sh.mesh.position.set(x, 0.07, z);
@@ -2552,6 +2703,332 @@
           if (p.pierce < 0) { killProj(p); break; }
         }
       }
+    }
+  }
+
+  // ======================================================================
+  //  大招与随机道具（磁铁 / 冰冻石）
+  // ======================================================================
+  function setUltCooldown(v) { ult.cd = v; ult.cdMax = v; }
+  function setBoyBlades(on) {
+    if (!boyUltG) return;
+    boyUltG.visible = !!on;
+    for (let i = 0; i < boyBlades.length; i++) boyBlades[i].g.visible = !!on;
+  }
+  function enemyTier(e) { return e.elite ? 3 : (e.kind === 'brute' ? 2 : 1); }
+
+  // 少年大招：近战双刀 360° 斩击（命中范围内全部怪物，攻击大幅提升）
+  function meleeSlash() {
+    const R = ULT.boy.radius;
+    let hits = 0;
+    for (let i = 0; i < enemies.length; i++) {
+      const e = enemies[i]; if (e.dead) continue;
+      const dx = e.x - P.x, dz = e.z - P.z, rr = R + e.r * 0.45, d2 = dx * dx + dz * dz;
+      if (d2 > rr * rr) continue;
+      const crit = Math.random() < S.crit;
+      hitEnemy(e, S.dmg * ULT.boy.dmgMul * (crit ? S.critMul : 1), crit, dx || 0.01, dz || 0.01);
+      if (!e.dead) {
+        const d = Math.sqrt(d2) || 1, kb = e.elite ? 0.12 : 0.3;
+        e.x += dx / d * kb; e.z += dz / d * kb;
+      }
+      hits++;
+      spawnBurst(e.x, 0.95, e.z, crit ? '#fff6c2' : '#8ff0ff', crit ? 5 : 3, 3.2, 0.26, 0.36);
+    }
+    spawnShock(P.x, P.z, R * 0.62, '#8fe8ff');
+    if (hits) { camShake = Math.max(camShake, 0.16); hitSfx(); }
+    SFX.slash();
+  }
+
+  // 少女大招（地面）：瞬移到怪物身后踢击 —— 小怪秒杀、大怪重创；怪物多时优先大怪
+  function pickKickTarget() {
+    let best = null, bs = Infinity;
+    for (let i = 0; i < enemies.length; i++) {
+      const e = enemies[i]; if (e.dead) continue;
+      const d = Math.hypot(e.x - P.x, e.z - P.z);
+      const sc = d - enemyTier(e) * 9;   // 精英 -27 / 大怪 -18 / 小怪 -9：优先攻击大怪
+      if (sc < bs) { bs = sc; best = e; }
+    }
+    return best;
+  }
+  function castGirlKick() {
+    const e = pickKickTarget();
+    if (!e) { toast('场上没有怪物可踢', true); return false; }
+    const dx0 = e.x - P.x, dz0 = e.z - P.z, d0 = Math.hypot(dx0, dz0) || 1;
+    const ux = dx0 / d0, uz = dz0 / d0;
+    const oldX = P.x, oldZ = P.z;
+    // 落点：怪物背后（远离玩家的一侧）
+    let bx = e.x + ux * (e.r + 0.72), bz = e.z + uz * (e.r + 0.72);
+    const br = Math.hypot(bx, bz);
+    if (br > PLAYER_R) { bx *= PLAYER_R / br; bz *= PLAYER_R / br; }
+    P.x = bx; P.z = bz; clampPlayer();
+    P.y = 0; P.vy = 0; P.jumpsUsed = 0; P.landK = 0.7;
+    P.yaw = Math.atan2(e.x - P.x, e.z - P.z);
+    P.hurtCd = Math.max(P.hurtCd, 0.55);
+    // 瞬移残影
+    const steps = 9;
+    for (let i = 1; i <= steps; i++) {
+      const k = i / steps;
+      spawnBurst(lerp(oldX, P.x, k), 0.7 + Math.sin(k * Math.PI) * 0.55, lerp(oldZ, P.z, k), i % 2 ? '#ffe08a' : '#ff9fc4', 2, 1.4, 0.3, 0.42, 0);
+    }
+    spawnBurst(oldX, 0.5, oldZ, '#ffe08a', 6, 2.4, 0.32, 0.4);
+    // 踢击
+    const kx = e.x - P.x, kz = e.z - P.z, kl = Math.hypot(kx, kz) || 1;
+    const kux = kx / kl, kuz = kz / kl;
+    P.kick = 1;
+    camShake = Math.max(camShake, 0.32);
+    if (enemyTier(e) === 1) {
+      // 小怪：秒杀
+      spawnBurst(e.x, 0.9, e.z, '#ffe08a', 12, 4.2, 0.5, 0.62);
+      spawnBurst(e.x, 0.9, e.z, '#ff9fc4', 8, 3.2, 0.5, 0.5);
+      killEnemy(e);
+    } else {
+      // 大怪 / 精英：重创（攻击力倍率与最大生命百分比取高者，随成长保持平衡）
+      const dmg = Math.max(S.dmg * ULT.girlKick.dmgMul, e.maxHp * ULT.girlKick.hpPct);
+      hitEnemy(e, dmg, true, kux, kuz);
+      if (!e.dead) {
+        const kb = e.elite ? 0.5 : 1.0;
+        e.x += kux * kb; e.z += kuz * kb;
+      }
+      spawnBurst(e.x, 1.0, e.z, '#fff3c9', 12, 4.4, 0.46, 0.62);
+    }
+    explosionAt(e.x, e.z, ULT.girlKick.splashR, S.dmg * ULT.girlKick.splashMul, e, false, '#ffcf7a');
+    setUltCooldown(ULT.girlKick.cd);
+    SFX.kick();
+    return true;
+  }
+
+  // 少女大招（二连跳滞空）：快速俯冲砸向怪物最密集处，造成大范围伤害
+  function castGirlSlam() {
+    let tx = P.x, tz = P.z, bestScore = 0;
+    const R = ULT.girlSlam.radius * 0.92;
+    for (let i = 0; i < enemies.length; i++) {
+      const c = enemies[i]; if (c.dead) continue;
+      let sc = 0;
+      for (let j = 0; j < enemies.length; j++) {
+        const o = enemies[j]; if (o.dead) continue;
+        const dx = o.x - c.x, dz = o.z - c.z, rr = R + o.r;
+        if (dx * dx + dz * dz <= rr * rr) sc += o.elite ? 2.2 : (o.kind === 'brute' ? 1.5 : 1);
+      }
+      sc -= Math.hypot(c.x - P.x, c.z - P.z) * 0.04;   // 同等密度下优先近处
+      if (sc > bestScore) { bestScore = sc; tx = c.x; tz = c.z; }
+    }
+    // 落点限制在场地内并避开障碍
+    const tr = Math.hypot(tx, tz), maxR = PLAYER_R - 0.5;
+    if (tr > maxR) { tx *= maxR / tr; tz *= maxR / tr; }
+    const tmp = { x: tx, z: tz };
+    pushOut(tmp, PLAYER_COL + 0.15);
+    tx = tmp.x; tz = tmp.z;
+    const tr2 = Math.hypot(tx, tz);
+    if (tr2 > maxR) { tx *= maxR / tr2; tz *= maxR / tr2; }
+    ult.slam = { on: true, t: 0, dur: ULT.girlSlam.diveDur, fx: P.x, fz: P.z, fy: P.y, tx, tz };
+    P.vy = 0;
+    spawnBurst(P.x, P.y + 0.6, P.z, '#9fe8ff', 10, 3.0, 0.35, 0.46);
+    camShake = Math.max(camShake, 0.25);
+    SFX.jump2();
+    return true;
+  }
+  function slamImpact(x, z) {
+    P.x = x; P.z = z; P.y = 0; P.vy = 0; P.jumpsUsed = 0; P.landK = 1;
+    clampPlayer();
+    P.hurtCd = Math.max(P.hurtCd, 0.6);
+    const R = ULT.girlSlam.radius;
+    for (let i = 0; i < enemies.length; i++) {
+      const e = enemies[i]; if (e.dead) continue;
+      const dx = e.x - P.x, dz = e.z - P.z, d = Math.hypot(dx, dz);
+      if (d > R + e.r * 0.5) continue;
+      const crit = Math.random() < S.crit;
+      hitEnemy(e, S.dmg * ULT.girlSlam.dmgMul * (crit ? S.critMul : 1), crit, dx || 0.01, dz || 0.01);
+      if (!e.dead) {
+        const d2 = d || 1, kb = e.elite ? 0.45 : 0.9;
+        e.x += (dx || 0.01) / d2 * kb; e.z += (dz || 0.01) / d2 * kb;
+      }
+      spawnBurst(e.x, 0.9, e.z, '#bff2ff', 6, 3.4, 0.36, 0.5);
+    }
+    spawnShock(P.x, P.z, R, '#9fe8ff', 0.62);
+    spawnShock(P.x, P.z, R * 0.62, '#ffe08a', 0.5);
+    spawnShock(P.x, P.z, R * 1.22, '#7be0ff', 0.78);
+    spawnBurst(P.x, 0.5, P.z, '#d9f6ff', 18, 6.2, 0.6, 0.7, 1.5);
+    spawnBurst(P.x, 0.5, P.z, '#ffe08a', 12, 4.6, 0.55, 0.6, 1.2);
+    camShake = Math.max(camShake, 0.85);
+    P.kick = 1;
+    SFX.slam();
+    setUltCooldown(ULT.girlSlam.cd);
+  }
+
+  function tryUlt() {
+    if (state !== 'playing') return false;
+    if (ult.slam && ult.slam.on) return false;
+    if (ult.cd > 0) { toast(`大招冷却中 · 还需 ${Math.ceil(ult.cd)} 秒`, true); return false; }
+    if (modelId === 'boy') {
+      if (ult.active > 0) return false;
+      ult.active = ULT.boy.dur;
+      ult.spin = 0;
+      P.fireT = Math.min(P.fireT, 0.04);
+      setBoyBlades(true);
+      spawnShock(P.x, P.z, 2.4, '#8fe8ff', 0.45);
+      spawnBurst(P.x, 1.0, P.z, '#bfe4ff', 12, 3.6, 0.42, 0.5);
+      toast('大招 · 近战双刀 5 秒！');
+      SFX.ultBoy();
+      return true;
+    }
+    // 金发少女：二连跳滞空时 → 砸地；否则 → 瞬移飞踢
+    if (P.y > 0.05 && P.jumpsUsed === 2) return castGirlSlam();
+    return castGirlKick();
+  }
+
+  function updateUlt(dt) {
+    if (ult.cd > 0) {
+      ult.cd -= dt;
+      if (ult.cd <= 0) {
+        ult.cd = 0;
+        if (state === 'playing') SFX.ultReady();
+      }
+    }
+    // 少年：持续 5 秒的近战双刀，结束后进入冷却
+    if (ult.active > 0) {
+      if (modelId !== 'boy') { ult.active = 0; setBoyBlades(false); }
+      else {
+        ult.active -= dt;
+        ult.spin += dt * 11;
+        if (ult.active <= 0) {
+          ult.active = 0;
+          setBoyBlades(false);
+          setUltCooldown(ULT.boy.cd);
+          if (state === 'playing') spawnShock(P.x, P.z, 1.8, '#8fe8ff');
+        }
+      }
+    }
+    if (boyUltG && boyUltG.visible) {
+      for (let i = 0; i < boyBlades.length; i++) {
+        const bl = boyBlades[i];
+        const a = ult.spin + i * Math.PI;
+        const rad = 1.65 + Math.sin(ult.spin * 1.7 + i * 2.1) * 0.28;
+        const bx = P.x + Math.sin(a) * rad, bz = P.z + Math.cos(a) * rad;
+        bl.g.position.set(bx, P.y + 0.95 + (i ? -0.1 : 0.1) + Math.sin(ult.spin * 2 + i) * 0.08, bz);
+        bl.mesh.rotation.set(0.3, -a * 1.5, 0.25 + Math.sin(ult.spin * 3 + i) * 0.2);
+        const pl = 1 + Math.sin(ult.spin * 4 + i) * 0.12;
+        bl.glow.scale.set(2.0 * pl, 2.0 * pl, 1);
+      }
+    }
+    // 少女：俯冲砸地
+    const sl = ult.slam;
+    if (sl && sl.on) {
+      sl.t += dt;
+      const k = Math.min(1, sl.t / sl.dur), ke = k * k;
+      P.x = lerp(sl.fx, sl.tx, ke);
+      P.z = lerp(sl.fz, sl.tz, ke);
+      P.y = lerp(sl.fy, 0.06, ke) + Math.sin(k * Math.PI) * 0.32;
+      P.moveBlend += (0 - P.moveBlend) * Math.min(1, dt * 14);
+      if (Math.hypot(sl.tx - sl.fx, sl.tz - sl.fz) > 0.3) P.yaw = Math.atan2(sl.tx - sl.fx, sl.tz - sl.fz);
+      spawnBurst(P.x, Math.max(0.15, P.y + 0.25), P.z, '#9fe8ff', 2, 0.8, 0.26, 0.42, 0);
+      if (k >= 1) { sl.on = false; slamImpact(sl.tx, sl.tz); }
+    }
+  }
+
+  // ---------- 概率刷新道具：磁铁（吸取全图能量）/ 冰冻石（冻结全图怪物） ----------
+  function spawnPickup(kind, x, z, force) {
+    let slot = null;
+    for (let i = 0; i < pickups.length; i++) if (!pickups[i].active) { slot = pickups[i]; break; }
+    if (!slot) return null;
+    kind = kind === 'freeze' ? 'freeze' : 'magnet';
+    if (x == null || z == null) {
+      let ok = false;
+      for (let t = 0; t < 20 && !ok; t++) {
+        const a = Math.random() * Math.PI * 2;
+        const r = 4.5 + Math.random() * 6.5;
+        x = P.x + Math.cos(a) * r; z = P.z + Math.sin(a) * r;
+        const l = Math.hypot(x, z), mr = PLAYER_R - 1.2;
+        if (l > mr) { x *= mr / l; z *= mr / l; }
+        ok = Math.hypot(x - P.x, z - P.z) > 3.0;
+        if (ok) for (let j = 0; j < obstacles.length; j++) {
+          const ob = obstacles[j];
+          if (Math.hypot(x - ob.x, z - ob.z) < ob.r + 1.35) { ok = false; break; }
+        }
+        if (ok) for (let j = 0; j < pickups.length; j++) {
+          const q = pickups[j];
+          if (q.active && Math.hypot(x - q.x, z - q.z) < 3.2) { ok = false; break; }
+        }
+      }
+      if (!ok) {
+        const a = Math.random() * Math.PI * 2, mr = PLAYER_R - 2;
+        x = P.x + Math.cos(a) * 6; z = P.z + Math.sin(a) * 6;
+        const l = Math.hypot(x, z);
+        if (l > mr) { x *= mr / l; z *= mr / l; }
+      }
+    } else if (force) {
+      const tmp = { x, z };
+      pushOut(tmp, 0.8);
+      const l = Math.hypot(tmp.x, tmp.z), mr = PLAYER_R - 0.5;
+      if (l > mr) { tmp.x *= mr / l; tmp.z *= mr / l; }
+      x = tmp.x; z = tmp.z;
+    }
+    slot.active = true; slot.kind = kind; slot.x = x; slot.z = z; slot.t = 0; slot.life = PICKUP_LIFE;
+    slot.mag.visible = kind === 'magnet'; slot.frz.visible = kind === 'freeze';
+    slot.mesh.position.set(x, 0.55, z);
+    slot.mesh.scale.setScalar(0.2);
+    slot.mesh.visible = true;
+    spawnBurst(x, 0.6, z, kind === 'magnet' ? '#ff8a9a' : '#9fe8ff', 6, 2.4, 0.36, 0.46, 0);
+    return slot;
+  }
+
+  function collectPickup(p) {
+    p.active = false; p.mesh.visible = false;
+    spawnBurst(p.x, 0.75, p.z, p.kind === 'magnet' ? '#ff8a9a' : '#9fe8ff', 12, 3.4, 0.45, 0.5);
+    if (p.kind === 'magnet') {
+      let n = 0;
+      for (let i = 0; i < gems.length; i++) {
+        const g = gems[i]; if (!g.active) continue;
+        g.vt = 0; g.pulled = true; g.spd = Math.max(g.spd, 16); n++;
+      }
+      spawnShock(P.x, P.z, 3.0, '#ff8a9a', 0.5);
+      spawnShock(P.x, P.z, 1.6, '#ffd36b', 0.42);
+      toast(n > 0 ? `磁铁！吸取全图 ${n} 枚能量` : '磁铁！能量全部吸来');
+      SFX.magnet();
+    } else {
+      let n = 0;
+      for (let i = 0; i < enemies.length; i++) {
+        const e = enemies[i]; if (e.dead) continue;
+        e.frozen = FREEZE_DUR; n++;
+      }
+      freezeT = FREEZE_DUR; freezeFlash = 1;
+      spawnShock(P.x, P.z, 5.5, '#9fe8ff', 0.72);
+      spawnShock(P.x, P.z, 8.0, '#7be0ff', 0.9);
+      toast(n > 0 ? `冰冻石！冻结全场怪物 ${FREEZE_DUR} 秒` : '冰冻石！');
+      SFX.freeze();
+    }
+  }
+
+  function updatePickups(dt) {
+    // 定时概率刷新（磁铁 / 冰冻石；能量太少时偏向冰冻石，怪物太少时偏向磁铁）
+    if (pickupTimer > 0) {
+      pickupTimer -= dt;
+      if (pickupTimer <= 0) {
+        let activeN = 0, gemN = 0;
+        for (let i = 0; i < pickups.length; i++) if (pickups[i].active) activeN++;
+        for (let i = 0; i < gems.length; i++) if (gems[i].active) gemN++;
+        if (activeN >= 2) pickupTimer = 5;
+        else {
+          let kind;
+          if (gemN < 4) kind = 'freeze';
+          else if (enemies.length < 3) kind = 'magnet';
+          else kind = Math.random() < PICKUP_RATE.magnet ? 'magnet' : 'freeze';
+          spawnPickup(kind);
+          pickupTimer = PICKUP_EVERY[0] + Math.random() * (PICKUP_EVERY[1] - PICKUP_EVERY[0]);
+        }
+      }
+    }
+    for (let i = 0; i < pickups.length; i++) {
+      const p = pickups[i]; if (!p.active) continue;
+      p.t += dt; p.life -= dt;
+      if (p.life <= 0) { p.active = false; p.mesh.visible = false; continue; }
+      const pk = Math.min(1, p.t * 4);
+      const sc = 0.3 + 0.7 * (1 - Math.pow(1 - pk, 3)) + Math.sin(pk * Math.PI) * 0.16;
+      p.mesh.scale.setScalar(sc);
+      p.mesh.position.set(p.x, 0.52 + Math.sin(p.t * 3.1) * 0.1, p.z);
+      if (p.kind === 'magnet') p.mag.rotation.y += dt * 2.4; else p.frz.rotation.y += dt * 2.0;
+      p.mesh.visible = p.life > 4 || Math.sin(p.life * 16) > -0.3;
+      const dx = P.x - p.x, dz = P.z - p.z;
+      if (dx * dx + dz * dz < 1.15 * 1.15) collectPickup(p);
     }
   }
 
@@ -2753,6 +3230,10 @@
       sh.mesh.scale.set(sc, 1, sc);
       sh.mesh.material.opacity = 0.75 * (1 - k);
     }
+    // 冰冻石全屏霜蓝提示
+    if (freezeFlash > 0) freezeFlash = Math.max(0, freezeFlash - dt * 2.4);
+    const frzO = freezeT > 0 ? Math.min(0.55, 0.2 + freezeFlash * 0.3 + Math.min(1, freezeT) * 0.08) : 0;
+    if (Math.abs(frzO - (hudCache.frz || 0)) > 0.015) { freezeFx.style.opacity = frzO.toFixed(2); hudCache.frz = frzO; }
     if (fireflies) fireflies.rotation.y = worldTime * 0.02;
     if (skyMat) skyMat.uniforms.time.value = worldTime;
     if (waterTex) { waterTex.offset.x = worldTime * 0.0045; waterTex.offset.y = worldTime * 0.0022; }
@@ -2862,6 +3343,7 @@
   // 跳跃：单击普通跳；双击（JUMP_DBL_WINDOW 内连按两次）触发强化跳，跳得更高（仅双击有效，长按无效）
   function doJump() {
     if (state !== 'playing') return;
+    if (ult.slam && ult.slam.on) return;
     const now = performance.now() / 1000;
     if (P.y <= 0.0001 && P.vy <= 0) {
       P.y = 0.001; P.vy = JUMP_V; P.jumpsUsed = 1; P.jumpPressAt = now; P.landK = 0;
@@ -2886,6 +3368,10 @@
     P.fireT -= dt;
     P.kick = Math.max(0, P.kick - dt * 6.5);
     if (S.regen > 0 && P.hp < S.maxHp) P.hp = Math.min(S.maxHp, P.hp + S.regen * dt);
+    if (freezeT > 0) freezeT = Math.max(0, freezeT - dt);
+    updateUlt(dt);
+    if (state !== 'playing') return;
+    const slamBusy = !!(ult.slam && ult.slam.on);
 
     // ----- 输入 -----
     let ix = ((keys.KeyD || keys.ArrowRight) ? 1 : 0) - ((keys.KeyA || keys.ArrowLeft) ? 1 : 0);
@@ -2894,7 +3380,7 @@
     if (window.__BOT__) { const b = botInput(); ix = b.x; iz = b.z; }
     let il = Math.hypot(ix, iz);
     if (il > 1) { ix /= il; iz /= il; il = 1; }
-    const moving = il > 0.08;
+    const moving = il > 0.08 && !slamBusy;
     if (moving) {
       P.x += ix * S.speed * dt;
       P.z += iz * S.speed * dt;
@@ -2911,32 +3397,45 @@
     }
     P.moveBlend += ((moving ? 1 : 0) - P.moveBlend) * Math.min(1, dt * 11);
 
-    // ----- 跳跃物理 -----
-    P.landK = Math.max(0, P.landK - dt * 4.5);
-    if (P.y > 0 || P.vy > 0) {
-      P.vy -= GRAVITY * dt;
-      P.y += P.vy * dt;
-      if (P.y <= 0) {
-        P.y = 0; P.vy = 0; P.jumpsUsed = 0; P.landK = 1;
-        setJumpBtnHot(false);
-        spawnBurst(P.x, 0.1, P.z, '#efe4ff', 5, 1.8, 0.34, 0.3, 2.6);
-        SFX.land();
+    // ----- 跳跃物理（砸地俯冲期间由 updateUlt 接管） -----
+    if (!slamBusy) {
+      P.landK = Math.max(0, P.landK - dt * 4.5);
+      if (P.y > 0 || P.vy > 0) {
+        P.vy -= GRAVITY * dt;
+        P.y += P.vy * dt;
+        if (P.y <= 0) {
+          P.y = 0; P.vy = 0; P.jumpsUsed = 0; P.landK = 1;
+          setJumpBtnHot(false);
+          spawnBurst(P.x, 0.1, P.z, '#efe4ff', 5, 1.8, 0.34, 0.3, 2.6);
+          SFX.land();
+        }
       }
     }
 
-    // ----- 自动攻击 -----
+    // ----- 自动攻击（少年大招期间改为近战双刀斩击） -----
     if (P.fireT <= 0) {
-      const t = findTarget(10.5);
-      if (t) {
-        shootAt(t);
-        P.fireT = 1 / S.fireRate;
+      if (modelId === 'boy' && ult.active > 0) {
+        meleeSlash();
+        P.fireT = 1 / (S.fireRate * ULT.boy.slashRate);
         P.kick = 1;
-        SFX.shoot();
-        const dx = t.x - P.x, dz = t.z - P.z, l = Math.hypot(dx, dz) || 1;
-        aimX = dx / l; aimZ = dz / l;
+        const mt = findTarget(7.0);
+        if (mt) {
+          const dx = mt.x - P.x, dz = mt.z - P.z, l = Math.hypot(dx, dz) || 1;
+          aimX = dx / l; aimZ = dz / l;
+        }
       } else {
-        P.fireT = 0.1;
-        aimX *= 0.9; aimZ *= 0.9;
+        const t = findTarget(10.5);
+        if (t) {
+          shootAt(t);
+          P.fireT = 1 / S.fireRate;
+          P.kick = 1;
+          SFX.shoot();
+          const dx = t.x - P.x, dz = t.z - P.z, l = Math.hypot(dx, dz) || 1;
+          aimX = dx / l; aimZ = dz / l;
+        } else {
+          P.fireT = 0.1;
+          aimX *= 0.9; aimZ *= 0.9;
+        }
       }
     }
     P.lookX += (aimX - P.lookX) * Math.min(1, dt * 6);
@@ -2950,6 +3449,9 @@
     if (state !== 'playing') return;
 
     updateGems(dt);
+    if (state !== 'playing') return;
+
+    updatePickups(dt);
     if (state !== 'playing') return;
 
     if (elapsed >= RUN_TIME) { elapsed = RUN_TIME; finishRun(true); return; }
@@ -2966,6 +3468,13 @@
       e.spawnT = Math.min(1, e.spawnT + dt * 4.2);
       e.hitT = Math.max(0, e.hitT - dt * 6.5);
       e.orbCd = Math.max(0, e.orbCd - dt);
+      if (e.frozen > 0) {
+        // 冰冻石：定身，不移动也不造成接触伤害
+        e.frozen = Math.max(0, e.frozen - dt);
+        if (e.frost) { e.frost.visible = true; e.frost.material.opacity = 0.5 + Math.sin(worldTime * 9 + e.wob) * 0.14; }
+        continue;
+      }
+      if (e.frost && e.frost.visible) e.frost.visible = false;
       let dx = P.x - e.x, dz = P.z - e.z;
       let d = Math.hypot(dx, dz) || 0.0001;
       const nx = dx / d, nz = dz / d;
@@ -2984,6 +3493,7 @@
       const a = enemies[i];
       for (let j = i + 1; j < n; j++) {
         const b = enemies[j];
+        if (a.frozen > 0 || b.frozen > 0) continue;
         const dx = b.x - a.x, dz = b.z - a.z;
         const min = a.r + b.r - 0.05;
         const d2 = dx * dx + dz * dz;
@@ -3000,6 +3510,7 @@
     if (P.hurtCd <= 0) {
       for (let i = 0; i < enemies.length; i++) {
         const e = enemies[i];
+        if (e.frozen > 0) continue;   // 被冻结的怪物无法造成接触伤害
         // 跳得够高可以越过怪物：普通怪约 0.62 米即可，精英怪要双击强化跳才能越过
         if (P.y > (e.elite ? 1.9 : 0.62)) continue;
         const dx = P.x - e.x, dz = P.z - e.z, rr = e.r + 0.62;
@@ -3018,23 +3529,24 @@
       const punch = 1 + e.hitT * 0.22;
       const S0 = e.baseScale * pop * punch;
       const face = Math.atan2(P.x - e.x, P.z - e.z);
+      const adt = e.frozen > 0 ? 0 : dt;   // 冻结时姿态定格
       if (e.kind === 'slime') {
         // 小胖墩：一蹦一跳
-        e.phase += dt * 7.2;
+        e.phase += adt * 7.2;
         const b = Math.abs(Math.sin(e.phase));
         e.group.position.set(e.x, b * 0.42, e.z);
         e.group.rotation.set(0, face, 0);
         e.group.scale.set(S0 * (1.1 - b * 0.12), S0 * (0.86 + b * 0.22), S0 * (1.1 - b * 0.12));
       } else if (e.kind === 'bat') {
         // 粉兔兔：快速小跳
-        e.phase += dt * 10.5;
+        e.phase += adt * 10.5;
         const b = Math.abs(Math.sin(e.phase));
         e.group.position.set(e.x, b * 0.34, e.z);
         e.group.rotation.set(0.07 * Math.cos(e.phase), face, 0);
         e.group.scale.set(S0 * (1.06 - b * 0.08), S0 * (0.9 + b * 0.2), S0 * (1.06 - b * 0.08));
       } else {
         // 小狐狸 / 巨大狐王：左右摇摆着跑
-        e.phase += dt * (e.elite ? 4.2 : 5.8);
+        e.phase += adt * (e.elite ? 4.2 : 5.8);
         const b = Math.abs(Math.sin(e.phase));
         e.group.position.set(e.x, b * 0.16 * e.baseScale, e.z);
         e.group.rotation.set(0, face, Math.sin(e.phase) * 0.07);
@@ -3160,6 +3672,18 @@
       _SK_RX[2] = -0.45 * t; _SK_RX[3] = -0.45 * t;
       _SK_RZ[2] = -0.06 * ml - 0.42 * t;
       _SK_RZ[3] = 0.06 * ml + 0.42 * t;
+    }
+    if (ult.slam && ult.slam.on) {
+      // 砸地俯冲：收腿张臂
+      _SK_RX[0] = -0.9; _SK_RX[1] = 0.5;
+      _SK_RX[2] = -0.65; _SK_RX[3] = -0.65;
+      _SK_RZ[2] = -0.8; _SK_RZ[3] = 0.8;
+    } else if (modelId === 'boy' && ult.active > 0) {
+      // 大招近战双刀：双臂前伸交替挥砍
+      const w = Math.sin(ult.spin * 2.2);
+      _SK_RX[2] = -0.95 - w * 0.55;
+      _SK_RX[3] = -0.95 + w * 0.55;
+      _SK_RZ[2] = -0.3; _SK_RZ[3] = 0.3;
     }
     const holder = modelHolders[modelId];
     const sk = holder && holder.userData.skin;
@@ -3354,7 +3878,7 @@
       `<div class="panel menu-panel">
         <div class="kicker">3D · 轻肉鸽生存</div>
         <h1>荒原<span>幸存者</span><em>3D</em></h1>
-        <p class="lead">挑一位主角，在黄昏荒原上<b>自动攻击</b>涌来的怪物。收集经验、升级祝福，撑过 <b>3 分钟</b> 就能通关！</p>
+        <p class="lead">挑一位主角，在黄昏荒原上<b>自动攻击</b>涌来的怪物。收集经验、升级祝福，撑过 <b>3 分钟</b> 就能通关！路上会随机刷新 <b>磁铁</b> 与 <b>冰冻石</b>，按 <b>E</b> 释放大招！</p>
         <div class="model-pick">
           <div class="model-label"><b>选择主角（攻击方式不同）</b><span id="modelDesc">${cur.desc}</span></div>
           <div class="model-row" id="modelRow">
@@ -3367,8 +3891,9 @@
         <div class="ctrl-row">
           <span class="kbd-hint"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> / 方向键 移动</span>
           <span class="kbd-hint"><kbd>空格</kbd> 跳跃（连按跳更高）</span>
+          <span class="kbd-hint"><kbd>E</kbd> 释放大招</span>
           <span class="kbd-hint"><kbd>P</kbd> 暂停 · <kbd>1</kbd><kbd>2</kbd><kbd>3</kbd> 选祝福</span>
-          <span class="touch-hint">按住拖动移动 · 右下角跳跃（连点跳更高）</span>
+          <span class="touch-hint">按住拖动移动 · 右下角 跳跃 / 大招（少女二连跳滞空时大招变为砸地）</span>
         </div>
       </div>`);
   }
@@ -3419,6 +3944,11 @@
     P.lookX = 0; P.lookY = 0; P.blinkT = 0; P.blinkNext = 2.5;
     P.y = 0; P.vy = 0; P.jumpsUsed = 0; P.jumpPressAt = -9; P.landK = 0;
     setJumpBtnHot(false);
+    ult.cd = 0; ult.cdMax = 0; ult.active = 0; ult.spin = 0; ult.slam = null;
+    setBoyBlades(false);
+    freezeT = 0; freezeFlash = 0;
+    pickupTimer = 9 + Math.random() * 4;
+    for (let i = 0; i < pickups.length; i++) { pickups[i].active = false; pickups[i].mesh.visible = false; }
     for (let i = 0; i < enemies.length; i++) {
       const e = enemies[i];
       scene.remove(e.group);
@@ -3509,6 +4039,27 @@
     if (xpW !== hudCache.xp) { xpFill.style.width = xpW + '%'; hudCache.xp = xpW; }
     const xpT = `${Math.floor(P.xp)} / ${P.xpNext}`;
     if (xpT !== hudCache.xpT) { xpText.textContent = xpT; hudCache.xpT = xpT; }
+    updateUltHud();
+  }
+
+  // 大招按钮：就绪（飞踢 / 砸地 / 双刀）/ 冷却倒计时（扇形遮罩）/ 少年双刀持续中
+  function updateUltHud() {
+    if (!ultBtn) return;
+    const gAir = modelId === 'girl' && ((P.y > 0.05 && P.jumpsUsed === 2) || (ult.slam && ult.slam.on));
+    let cls = 'ult-btn', txt = modelId === 'boy' ? '双刀' : (gAir ? '砸地' : '飞踢'), num = '', rem = 0;
+    if (modelId === 'boy' && ult.active > 0) {
+      cls += ' active'; num = ult.active.toFixed(1);
+    } else if (ult.cd > 0) {
+      cls += ' cool'; num = Math.ceil(ult.cd) + 's';
+      rem = ult.cdMax > 0 ? clamp(ult.cd / ult.cdMax, 0, 1) : 0;
+    } else {
+      cls += ' ready' + (gAir ? ' alt' : '');
+    }
+    if (cls !== hudCache.ultCls) { ultBtn.className = cls; hudCache.ultCls = cls; }
+    if (txt !== hudCache.ultTxt) { ultTxtEl.textContent = txt; hudCache.ultTxt = txt; }
+    if (num !== hudCache.ultNum) { ultNumEl.textContent = num; hudCache.ultNum = num; }
+    const rq = Math.round(rem * 200) / 200;
+    if (rq !== hudCache.ultRem) { ultCdEl.style.setProperty('--rem', rq.toFixed(3)); hudCache.ultRem = rq; }
   }
 
   // ---------- 摇杆 ----------
@@ -3604,6 +4155,9 @@
     jumpBtn.addEventListener('pointerdown', (e) => { e.preventDefault(); e.stopPropagation(); doJump(); jumpBtn.blur(); });
     jumpBtn.addEventListener('click', (e) => { e.preventDefault(); });
     jumpBtn.addEventListener('contextmenu', (e) => e.preventDefault());
+    ultBtn.addEventListener('pointerdown', (e) => { e.preventDefault(); e.stopPropagation(); tryUlt(); ultBtn.blur(); });
+    ultBtn.addEventListener('click', (e) => { e.preventDefault(); });
+    ultBtn.addEventListener('contextmenu', (e) => e.preventDefault());
 
     window.addEventListener('pointerdown', joyStart, { passive: false });
     window.addEventListener('pointermove', joyMove, { passive: false });
@@ -3624,6 +4178,8 @@
         SFX.toggle(); muteBtn.classList.toggle('muted', SFX.muted);
       } else if (state === 'playing' && (c === 'Space' || c === 'KeyJ')) {
         doJump();
+      } else if (state === 'playing' && (c === 'KeyE' || c === 'KeyQ')) {
+        tryUlt();
       } else if (state === 'levelup') {
         if (c === 'Digit1' || c === 'Numpad1') pickCard(0);
         else if (c === 'Digit2' || c === 'Numpad2') pickCard(1);
@@ -3743,6 +4299,9 @@
     get enemies() { return enemies; }, get projs() { return projs; }, get gems() { return gems; },
     get elapsed() { return elapsed; }, get kills() { return kills; }, get taken() { return taken; },
     start: startGame, menu: backToMenu, pick: pickCard, finish: finishRun, jump: doJump, setModel: setPlayerModel,
+    useUlt: tryUlt, spawnPickup: (kind, x, z) => spawnPickup(kind, x, z, x != null),
+    get ult() { return ult; }, get pickups() { return pickups; }, get freezeT() { return freezeT; },
+    setUltCd(v) { ult.cd = v; ult.cdMax = Math.max(v, ult.cdMax || v); },
     spawn: (kind, r) => spawnEnemy(kind, r), drop: (x, z, val, big) => dropGem(x, z, val, big), get enemyLook() { return ENEMY_LOOK; },
     get modelId() { return modelId; }, get models() { return MODELS; }, get glbMode() { return glbMode; }, get modelHolders() { return modelHolders; },
     setTime(t) { elapsed = t; }, setHp(v) { P.hp = v; }, get obstacles() { return obstacles; }, get keys() { return keys; },
