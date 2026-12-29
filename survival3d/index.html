@@ -455,9 +455,9 @@
   const UPGRADES = [
     { id: 'dmg', name: '能量增幅', tag: '攻击', max: 5, desc: '所有攻击伤害 +25%', apply() { S.dmg *= 1.25; } },
     { id: 'rate', name: '连发核心', tag: '攻击', max: 5, desc: '自动攻击频率 +22%', apply() { S.fireRate *= 1.22; } },
-    { id: 'multi', name: '分裂光弹', tag: '攻击', max: 4, desc: '每次攻击额外发射 1 枚光弹', apply() { S.projCount += 1; } },
+    { id: 'multi', name: '分裂弹幕', tag: '攻击', max: 4, desc: '每次攻击额外发射 1 枚子弹', apply() { S.projCount += 1; } },
     { id: 'crit', name: '暴击透镜', tag: '攻击', max: 4, desc: '暴击率 +8%，暴击伤害 +20%', apply() { S.crit += 0.08; S.critMul += 0.2; } },
-    { id: 'pierce', name: '穿透光弹', tag: '攻击', max: 2, desc: '光弹可以多穿透 1 个敌人', apply() { S.pierce += 1; } },
+    { id: 'pierce', name: '穿透弹幕', tag: '攻击', max: 2, desc: '子弹可以多穿透 1 个敌人', apply() { S.pierce += 1; } },
     { id: 'blades', name: '环绕光刃', tag: '攻击', max: 3, desc: '召唤 1 枚环绕光刃，持续切割靠近的敌人', apply() { S.blades += 1; } },
     { id: 'maxHp', name: '强化体质', tag: '生存', max: 5, desc: '生命上限 +25，并立即回复 25 生命', apply() { S.maxHp += 25; } },
     { id: 'regen', name: '再生细胞', tag: '生存', max: 4, desc: '每秒回复 0.8 点生命', apply() { S.regen += 0.8; } },
@@ -499,14 +499,15 @@
   // ---------- 全局状态 ----------
   let THREE = null;
   let renderer, scene, camera, clockTime = 0;
-  let sun, fireflies, ring;
+  let sun, fireflies, ring, skyMat, runes, motes, waterTex, beamTex;
   let playerMesh, playerRoot, legL, legR, armL, armR, eyeL, eyeR, pupilL, pupilR, playerTail;
   const playerEars = [];
   const modelHolders = {};   // 图生 3D 模型（GLB）加载后的挂载节点
   let glbMode = false;        // 当前主角是否使用 GLB 模型
   let GLOW_TEX;
   const GEO = {}, MAT = {};
-  const enemies = [], projs = [], gems = [], parts = [], blades = [], obstacles = [], fadeObjs = [];
+  const enemies = [], projs = [], gems = [], parts = [], blades = [], obstacles = [], fadeObjs = [], shocks = [];
+  let SNACKS = [], shockCursor = 0;
 
   let state = 'loading';
   let elapsed = 0, kills = 0, spawnTimer = 0, eliteIdx = 0;
@@ -692,8 +693,284 @@
     return s;
   }
 
+
+  // ======================================================================
+  //  程序化贴图 / 造型辅助（地面、水面、光柱、符文圈、能量晶核）
+  // ======================================================================
+  function makeGroundTex() {
+    const S = 1024, c = document.createElement('canvas'); c.width = c.height = S;
+    const g = c.getContext('2d'), R = S / 2;
+    // 底色：中心偏亮、边缘偏深，形成场地聚光感
+    const base = g.createRadialGradient(R, R, R * 0.05, R, R, R);
+    base.addColorStop(0, '#3c8d74');
+    base.addColorStop(0.45, '#2f7c64');
+    base.addColorStop(0.8, '#266b58');
+    base.addColorStop(1, '#1c5245');
+    g.fillStyle = base; g.fillRect(0, 0, S, S);
+    // 大块深浅草色斑驳
+    for (let i = 0; i < 240; i++) {
+      const a = Math.random() * Math.PI * 2, r = Math.sqrt(Math.random()) * R;
+      const x = R + Math.cos(a) * r, y = R + Math.sin(a) * r, rad = 26 + Math.random() * 120;
+      const light = Math.random() < 0.5;
+      const gr = g.createRadialGradient(x, y, 0, x, y, rad);
+      gr.addColorStop(0, light ? 'rgba(104,198,156,0.15)' : 'rgba(10,54,46,0.18)');
+      gr.addColorStop(1, 'rgba(0,0,0,0)');
+      g.fillStyle = gr; g.beginPath(); g.arc(x, y, rad, 0, Math.PI * 2); g.fill();
+    }
+    // 细碎草叶笔触
+    for (let i = 0; i < 3400; i++) {
+      const a = Math.random() * Math.PI * 2, r = Math.sqrt(Math.random()) * R * 0.985;
+      const x = R + Math.cos(a) * r, y = R + Math.sin(a) * r;
+      const len = 4 + Math.random() * 9, ang = Math.random() * Math.PI * 2;
+      const t = Math.random();
+      g.strokeStyle = t < 0.4 ? 'rgba(130,226,180,0.26)' : t < 0.8 ? 'rgba(16,72,60,0.34)' : 'rgba(172,238,200,0.17)';
+      g.lineWidth = 1 + Math.random() * 1.1;
+      g.beginPath(); g.moveTo(x, y); g.lineTo(x + Math.cos(ang) * len, y + Math.sin(ang) * len * 0.6); g.stroke();
+    }
+    // 零星小花 / 萤石碎粒
+    const dabs = ['rgba(255,224,138,0.75)', 'rgba(255,159,196,0.7)', 'rgba(169,232,255,0.75)', 'rgba(255,243,224,0.7)'];
+    for (let i = 0; i < 240; i++) {
+      const a = Math.random() * Math.PI * 2, r = Math.sqrt(Math.random()) * R * 0.93;
+      g.fillStyle = dabs[i % dabs.length];
+      g.beginPath(); g.arc(R + Math.cos(a) * r, R + Math.sin(a) * r, 1 + Math.random() * 1.8, 0, Math.PI * 2); g.fill();
+    }
+    const t = new THREE.CanvasTexture(c);
+    t.wrapS = t.wrapT = THREE.ClampToEdgeWrapping;
+    if (renderer && renderer.capabilities) t.anisotropy = Math.min(4, renderer.capabilities.getMaxAnisotropy());
+    return t;
+  }
+
+  function makeWaterTex() {
+    const S = 256, c = document.createElement('canvas'); c.width = c.height = S;
+    const g = c.getContext('2d');
+    g.fillStyle = '#1f3a8e'; g.fillRect(0, 0, S, S);
+    // 柔和横向波纹带
+    for (let i = 0; i < 26; i++) {
+      const y = Math.random() * S, h = 3 + Math.random() * 12;
+      const light = Math.random() < 0.55;
+      const gr = g.createLinearGradient(0, y - h, 0, y + h);
+      const col = light ? 'rgba(120,205,255,' : 'rgba(8,24,74,';
+      gr.addColorStop(0, col + '0)');
+      gr.addColorStop(0.5, col + (light ? (0.10 + Math.random() * 0.14) : (0.16 + Math.random() * 0.2)) + ')');
+      gr.addColorStop(1, col + '0)');
+      g.fillStyle = gr; g.fillRect(0, y - h, S, h * 2);
+    }
+    // 细小高光短线
+    for (let i = 0; i < 90; i++) {
+      const x = Math.random() * S, y = Math.random() * S, w = 6 + Math.random() * 18;
+      g.strokeStyle = 'rgba(170,225,255,' + (0.10 + Math.random() * 0.16) + ')';
+      g.lineWidth = 1; g.beginPath(); g.moveTo(x, y); g.lineTo(x + w, y + (Math.random() - 0.5) * 2); g.stroke();
+    }
+    const t = new THREE.CanvasTexture(c);
+    t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(7, 7);
+    if (renderer && renderer.capabilities) t.anisotropy = Math.min(2, renderer.capabilities.getMaxAnisotropy());
+    return t;
+  }
+
+  function makeBeamTex() {
+    const c = document.createElement('canvas'); c.width = 8; c.height = 128;
+    const g = c.getContext('2d');
+    const gr = g.createLinearGradient(0, 128, 0, 0);   // 底部亮、向上淡出
+    gr.addColorStop(0, 'rgba(255,255,255,0.95)');
+    gr.addColorStop(0.25, 'rgba(255,255,255,0.52)');
+    gr.addColorStop(0.7, 'rgba(255,255,255,0.14)');
+    gr.addColorStop(1, 'rgba(255,255,255,0)');
+    g.fillStyle = gr; g.fillRect(0, 0, 8, 128);
+    return new THREE.CanvasTexture(c);
+  }
+
+  function makeRuneTex() {
+    const S = 512, c = document.createElement('canvas'); c.width = c.height = S;
+    const g = c.getContext('2d');
+    g.translate(S / 2, S / 2);
+    g.strokeStyle = 'rgba(255,255,255,0.95)'; g.fillStyle = 'rgba(255,255,255,0.95)';
+    // 外圈双环
+    g.lineWidth = 3.2; g.beginPath(); g.arc(0, 0, 238, 0, Math.PI * 2); g.stroke();
+    g.lineWidth = 1.6; g.beginPath(); g.arc(0, 0, 224, 0, Math.PI * 2); g.stroke();
+    // 刻度
+    for (let i = 0; i < 48; i++) {
+      const a = i / 48 * Math.PI * 2, r1 = i % 4 === 0 ? 204 : 215;
+      g.beginPath(); g.moveTo(Math.cos(a) * r1, Math.sin(a) * r1); g.lineTo(Math.cos(a) * 224, Math.sin(a) * 224);
+      g.lineWidth = i % 4 === 0 ? 3 : 1.6; g.stroke();
+    }
+    // 内环 + 8 个菱形符印
+    g.lineWidth = 2; g.beginPath(); g.arc(0, 0, 150, 0, Math.PI * 2); g.stroke();
+    for (let i = 0; i < 8; i++) {
+      const a = i / 8 * Math.PI * 2, x = Math.cos(a) * 186, y = Math.sin(a) * 186;
+      g.save(); g.translate(x, y); g.rotate(a);
+      g.beginPath(); g.moveTo(-14, 0); g.lineTo(0, -22); g.lineTo(14, 0); g.lineTo(0, 22); g.closePath(); g.stroke();
+      g.beginPath(); g.arc(0, 0, 3.6, 0, Math.PI * 2); g.fill();
+      g.restore();
+    }
+    // 内部双三角星
+    g.lineWidth = 2.2;
+    for (let d = 0; d < 2; d++) {
+      g.beginPath();
+      for (let i = 0; i < 3; i++) {
+        const a = i / 3 * Math.PI * 2 + (d ? Math.PI / 2 : -Math.PI / 2);
+        if (i === 0) g.moveTo(Math.cos(a) * 148, Math.sin(a) * 148); else g.lineTo(Math.cos(a) * 148, Math.sin(a) * 148);
+      }
+      g.closePath(); g.stroke();
+    }
+    g.beginPath(); g.arc(0, 0, 58, 0, Math.PI * 2); g.stroke();
+    // 中心柔光
+    const cg = g.createRadialGradient(0, 0, 0, 0, 0, 120);
+    cg.addColorStop(0, 'rgba(255,255,255,0.42)'); cg.addColorStop(1, 'rgba(255,255,255,0)');
+    g.fillStyle = cg; g.beginPath(); g.arc(0, 0, 120, 0, Math.PI * 2); g.fill();
+    return new THREE.CanvasTexture(c);
+  }
+
+
+  // 把若干基础几何体（位置/旋转/缩放/颜色）合并为一个带顶点色的几何体，1 次绘制
+  function mergeColored(parts) {
+    const pos = [], col = [];
+    const m = new THREE.Matrix4(), q = new THREE.Quaternion(), eu = new THREE.Euler(), sc = new THREE.Vector3(), tr = new THREE.Vector3();
+    const c = new THREE.Color();
+    for (let p = 0; p < parts.length; p++) {
+      const part = parts[p];
+      const g = part.geo.index ? part.geo.toNonIndexed() : part.geo.clone();
+      const r = part.rot || [0, 0, 0], s = part.scale || [1, 1, 1], t = part.pos || [0, 0, 0];
+      eu.set(r[0], r[1], r[2]);
+      q.setFromEuler(eu); sc.set(s[0], s[1], s[2]); tr.set(t[0], t[1], t[2]);
+      m.compose(tr, q, sc);
+      g.applyMatrix4(m);
+      const pa = g.attributes.position, na = g.attributes.normal;
+      c.set(part.color);
+      const sh = part.shade == null ? 0.24 : part.shade;
+      for (let i = 0; i < pa.count; i++) {
+        pos.push(pa.getX(i), pa.getY(i), pa.getZ(i));
+        const ny = na ? na.getY(i) : 0;
+        const k = 0.86 + sh * (ny * 0.5 + 0.5);   // 顶部略亮、底部略暗，增加体积感
+        col.push(Math.min(1, c.r * k), Math.min(1, c.g * k), Math.min(1, c.b * k));
+      }
+      g.dispose();
+    }
+    const out = new THREE.BufferGeometry();
+    out.setAttribute('position', new THREE.BufferAttribute(new Float32Array(pos), 3));
+    out.setAttribute('color', new THREE.BufferAttribute(new Float32Array(col), 3));
+    out.computeVertexNormals();
+    return out;
+  }
+
+  // 少女的随机零食子弹原型（低模 + 顶点色，每颗只占 1 次绘制）
+  function buildSnackProtos() {
+    const Sph = (r, w, h) => new THREE.SphereGeometry(r, w || 10, h || 8);
+    const Cyl = (rt, rb, h, sg) => new THREE.CylinderGeometry(rt, rb, h, sg || 10);
+    const Tor = (r, t, rs, ts) => new THREE.TorusGeometry(r, t, rs || 6, ts || 12);
+    const Box = (w, h, d) => new THREE.BoxGeometry(w, h, d);
+    const Cone = (r, h, sg) => new THREE.ConeGeometry(r, h, sg || 8);
+    const list = [];
+    // 纸杯蛋糕
+    list.push({ name: '纸杯蛋糕', glow: 0xffb3cf, burst: '#ffc2d8', geo: mergeColored([
+      { geo: Cyl(0.17, 0.11, 0.17, 10), color: 0xd99a5c, pos: [0, -0.1, 0] },
+      { geo: Cyl(0.19, 0.19, 0.035, 10), color: 0xffd27a, pos: [0, -0.015, 0] },
+      { geo: Sph(0.165, 10, 8), color: 0xffa8c8, pos: [0, 0.07, 0] },
+      { geo: Sph(0.115, 10, 8), color: 0xffc6dd, pos: [0, 0.185, 0] },
+      { geo: Sph(0.07, 8, 6), color: 0xfff0f6, pos: [0, 0.27, 0] },
+      { geo: Sph(0.045, 8, 6), color: 0xff4d6d, pos: [0, 0.335, 0] }
+    ]) });
+    // 草莓糖霜甜甜圈
+    list.push({ name: '甜甜圈', glow: 0xff9fc4, burst: '#ffb0cf', geo: mergeColored([
+      { geo: Tor(0.17, 0.085, 6, 12), color: 0xe2a45e },
+      { geo: Tor(0.17, 0.078, 6, 12), color: 0xff8fbe, pos: [0, 0.035, 0] },
+      { geo: Box(0.055, 0.028, 0.03), color: 0xfff2a8, pos: [0.16, 0.085, 0.03], rot: [0, 0.6, 0] },
+      { geo: Box(0.055, 0.028, 0.03), color: 0x8fe3ff, pos: [-0.12, 0.09, 0.12], rot: [0, -0.5, 0] },
+      { geo: Box(0.055, 0.028, 0.03), color: 0xffffff, pos: [-0.16, 0.085, -0.06], rot: [0, 0.9, 0] },
+      { geo: Box(0.055, 0.028, 0.03), color: 0xc7a8ff, pos: [0.08, 0.09, -0.16], rot: [0, 2.1, 0] }
+    ]) });
+    // 旋纹棒棒糖
+    list.push({ name: '棒棒糖', glow: 0xff8fb0, burst: '#ff9fc0', geo: mergeColored([
+      { geo: Cyl(0.022, 0.022, 0.34, 5), color: 0xfff8ec, pos: [0, -0.22, 0] },
+      { geo: Cyl(0.21, 0.21, 0.055, 14), color: 0xff6f9f, rot: [Math.PI / 2, 0, 0] },
+      { geo: Cyl(0.135, 0.135, 0.064, 12), color: 0xfff0f6, rot: [Math.PI / 2, 0, 0] },
+      { geo: Cyl(0.07, 0.07, 0.072, 10), color: 0xff6f9f, rot: [Math.PI / 2, 0, 0] }
+    ]) });
+    // 巧克力曲奇
+    list.push({ name: '曲奇饼干', glow: 0xffcf85, burst: '#ffd79a', geo: mergeColored([
+      { geo: Cyl(0.2, 0.185, 0.075, 12), color: 0xdda05c },
+      { geo: Sph(0.036, 6, 5), color: 0x5e351c, pos: [0.09, 0.042, 0.07] },
+      { geo: Sph(0.032, 6, 5), color: 0x5e351c, pos: [-0.11, 0.042, 0.05] },
+      { geo: Sph(0.034, 6, 5), color: 0x5e351c, pos: [0.02, 0.042, -0.11] },
+      { geo: Sph(0.03, 6, 5), color: 0x5e351c, pos: [-0.05, 0.042, 0.12] },
+      { geo: Sph(0.033, 6, 5), color: 0x5e351c, pos: [0.13, 0.042, -0.05] }
+    ]) });
+    // 草莓
+    list.push({ name: '草莓', glow: 0xff8a9a, burst: '#ff9aa8', geo: mergeColored([
+      { geo: Cone(0.155, 0.3, 8), color: 0xff5570, rot: [Math.PI, 0, 0], pos: [0, -0.03, 0] },
+      { geo: Cyl(0.115, 0.03, 0.05, 8), color: 0x6fd06a, pos: [0, 0.13, 0] },
+      { geo: Cone(0.05, 0.13, 5), color: 0x59b85a, pos: [0.08, 0.15, 0], rot: [0, 0, -0.95] },
+      { geo: Cone(0.05, 0.13, 5), color: 0x59b85a, pos: [-0.08, 0.15, 0], rot: [0, 0, 0.95] },
+      { geo: Sph(0.026, 6, 5), color: 0xffe9a0, pos: [0.055, -0.02, 0.1] },
+      { geo: Sph(0.026, 6, 5), color: 0xffe9a0, pos: [-0.085, 0.01, 0.07] },
+      { geo: Sph(0.026, 6, 5), color: 0xffe9a0, pos: [0.0, -0.11, 0.1] }
+    ]) });
+    return list;
+  }
+
+  // 少年的回旋双刀：两片弯月刀叶 + 金色刀芯（平放旋转，像回旋镖）
+  function buildBoomerangGeo() {
+    const sh = new THREE.Shape();
+    sh.absarc(0, 0, 0.42, -1.22, 1.22, false);
+    sh.absarc(-0.20, 0, 0.5234, 0.855, -0.855, true);
+    const ex = new THREE.ExtrudeGeometry(sh, { depth: 0.05, bevelEnabled: false, curveSegments: 7 });
+    ex.translate(0, 0, -0.025);
+    const parts = [];
+    for (let k = 0; k < 2; k++) {
+      parts.push({ geo: ex, color: k ? 0xbfe4ff : 0xeaf6ff, rot: [-Math.PI / 2, 0, k * Math.PI + 0.55] });
+    }
+    parts.push({ geo: new THREE.OctahedronGeometry(0.125, 0), color: 0xffd45c, pos: [0, 0.02, 0] });
+    parts.push({ geo: new THREE.OctahedronGeometry(0.07, 0), color: 0x8ff0ff, pos: [0, 0.085, 0] });
+    return mergeColored(parts);
+  }
+
+  // 把非索引几何体按面写入顶点颜色，得到「切面宝石」式的明暗块面
+  function paintFaces(g, h, cTop, cMid, cBot, cDeep) {
+    const p = g.attributes.position, n = p.count;
+    const col = new Float32Array(n * 3);
+    const top = new THREE.Color(cTop), mid = new THREE.Color(cMid), bot = new THREE.Color(cBot), deep = new THREE.Color(cDeep);
+    const c = new THREE.Color();
+    for (let f = 0; f < n / 3; f++) {
+      const i = f * 3;
+      const by = (p.getY(i) + p.getY(i + 1) + p.getY(i + 2)) / 3;
+      const t = Math.max(0, Math.min(1, (by + h * 0.5) / h));
+      c.copy(bot).lerp(mid, Math.min(1, t * 1.7)).lerp(top, Math.max(0, (t - 0.6) * 2.5));
+      // 相邻切面交替明暗，模拟宝石折光
+      if (f % 3 === 0) c.lerp(deep, 0.34);
+      else if (f % 3 === 1) c.lerp(top, 0.16);
+      for (let k = 0; k < 3; k++) { col[(i + k) * 3] = c.r; col[(i + k) * 3 + 1] = c.g; col[(i + k) * 3 + 2] = c.b; }
+    }
+    g.setAttribute('color', new THREE.BufferAttribute(col, 3));
+    return g;
+  }
+
+  // 能量晶核：六棱双锥 + 上下切面（不依赖贴图与光照，纯块面自发光风格）
+  function makeCrystalGeo(r, h, cTop, cMid, cBot, cDeep) {
+    const seg = 6, pos = [];
+    const yTop = h * 0.5, yU = h * 0.13, yL = -h * 0.14, yBot = -h * 0.5;
+    const ring = (y, rr, off) => {
+      const a = [];
+      for (let i = 0; i < seg; i++) { const t = i / seg * Math.PI * 2 + off; a.push([Math.sin(t) * rr, y, Math.cos(t) * rr]); }
+      return a;
+    };
+    const U = ring(yU, r * 0.84, 0), L = ring(yL, r, Math.PI / seg);
+    const tri = (a, b, c) => { pos.push(a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2]); };
+    for (let i = 0; i < seg; i++) {
+      const u0 = U[i], u1 = U[(i + 1) % seg], l0 = L[i], l1 = L[(i + 1) % seg];
+      tri([0, yTop, 0], u1, u0);                 // 顶锥
+      tri(u0, u1, l0);                           // 腰面（交错成三角切面）
+      tri(u1, l1, l0);
+      tri(l0, l1, [0, yBot, 0]);                 // 底锥
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(pos), 3));
+    return paintFaces(g, h, cTop, cMid, cBot, cDeep);
+  }
+
   function initResources() {
     GLOW_TEX = makeGlowTex();
+    SNACKS = buildSnackProtos();
+    GEO.boomerang = buildBoomerangGeo();
+    GEO.shock = new THREE.RingGeometry(0.82, 1.0, 32).rotateX(-Math.PI / 2);
 
     // ---------- 几何体 ----------
     const sphere = (r, ws, hs) => new THREE.SphereGeometry(r, ws || 10, hs || 8);
@@ -725,7 +1002,6 @@
     // 场景装饰
     GEO.ground = new THREE.CircleGeometry(22.6, 64).rotateX(-Math.PI / 2);
     GEO.rim = new THREE.CylinderGeometry(22.6, 21.6, 1.1, 48, 1, true);
-    GEO.patch = new THREE.CircleGeometry(1, 14).rotateX(-Math.PI / 2);
     GEO.flower = new THREE.SphereGeometry(0.07, 6, 4);
     GEO.pebble = new THREE.DodecahedronGeometry(0.16, 0);
     GEO.rock = new THREE.DodecahedronGeometry(1, 0);
@@ -736,18 +1012,48 @@
     GEO.tuft = new THREE.ConeGeometry(0.13, 0.5, 4);
     GEO.stem = new THREE.CylinderGeometry(0.018, 0.022, 0.18, 4);
 
-    // 弹幕 / 宝石 / 光刃
+    // 新增场景件
+    GEO.slab = new THREE.CylinderGeometry(1, 1, 0.07, 7);
+    GEO.pillar = new THREE.CylinderGeometry(0.4, 0.52, 1, 7);
+    GEO.pillarCap = new THREE.CylinderGeometry(0.5, 0.44, 0.16, 7);
+    GEO.pillarBand = new THREE.TorusGeometry(0.47, 0.035, 6, 20).rotateX(Math.PI / 2);
+    GEO.mushStem = new THREE.CylinderGeometry(0.045, 0.07, 0.26, 6);
+    GEO.mushCap = new THREE.SphereGeometry(0.17, 10, 6, 0, Math.PI * 2, 0, Math.PI * 0.55);
+    GEO.beam = new THREE.CylinderGeometry(0.1, 0.55, 7.5, 8, 1, true);
+    GEO.shoreRing = new THREE.RingGeometry(22.5, 25.4, 64).rotateX(-Math.PI / 2);
+    GEO.shoreEdge = new THREE.RingGeometry(22.25, 22.62, 64).rotateX(-Math.PI / 2);
+    GEO.runePlane = new THREE.PlaneGeometry(6.0, 6.0).rotateX(-Math.PI / 2);
+
+    // 弹幕 / 能量宝石 / 光刃
     GEO.projCore = sphere(0.14, 8, 6);
-    GEO.gem = new THREE.OctahedronGeometry(0.17, 0);
+    GEO.energy = {
+      small: makeCrystalGeo(0.155, 0.40, 0xeaffff, 0x67e6ff, 0x2a86ff, 0x1546c4),
+      mid:   makeCrystalGeo(0.175, 0.44, 0xf8f0ff, 0xc59bff, 0x7a50ff, 0x3f22b0),
+      big:   makeCrystalGeo(0.205, 0.50, 0xfffbe6, 0xffd15a, 0xff9238, 0xc2531c)
+    };
+    GEO.energyHalo = new THREE.TorusGeometry(0.31, 0.026, 6, 24).rotateX(Math.PI / 2);
     GEO.blade = new THREE.OctahedronGeometry(0.2, 0);
     GEO.barBg = new THREE.PlaneGeometry(1.98, 0.2);
     GEO.barFill = new THREE.PlaneGeometry(1.8, 0.12).translate(0.9, 0, 0);
 
     // ---------- 材质 ----------
-    MAT.ground = lam(0x2c735f);
-    MAT.rim = lam(0x4b416e);
-    MAT.water = lam(0x283a7c);
-    MAT.patches = [lam(0x327d66), lam(0x286857), lam(0x37876d), lam(0x23604f)];
+    const groundTex = makeGroundTex();
+    waterTex = makeWaterTex();
+    beamTex = makeBeamTex();
+    const runeTex = makeRuneTex();
+    MAT.ground = lam(0xffffff, { map: groundTex });
+    MAT.rim = lam(0x463c6a);
+    MAT.water = lam(0xffffff, { map: waterTex, emissive: 0x0c1840 });
+    MAT.rune = bas(0xffffff, { map: runeTex, color: 0xffd18a, transparent: true, opacity: 0.5, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide });
+    MAT.runeBand = bas(0xffd18a, { transparent: true, opacity: 0.62, blending: THREE.AdditiveBlending, depthWrite: false });
+    MAT.shore = bas(0x7be8ff, { transparent: true, opacity: 0.12, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide });
+    MAT.shoreEdge = bas(0x9ff2ff, { transparent: true, opacity: 0.34, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide });
+    MAT.slab = lam(0x5c5884);
+    MAT.slabD = lam(0x4a4670);
+    MAT.pillar = lam(0x9e97bd);
+    MAT.pillarD = lam(0x7d769e);
+    MAT.mushStem = lam(0xd9d2ee);
+    MAT.mushCaps = [bas(0x8ff0ff), bas(0xffa8e0), bas(0xffe08a)];
     MAT.rocks = [lam(0x7b7396), lam(0x6a6788), lam(0x8b7fa0)];
     MAT.trunk = lam(0x5a3d2e);
     MAT.pine = [lam(0x21574c), lam(0x2c6a5c)];
@@ -776,7 +1082,10 @@
     MAT.eyeW = bas(0xffffff);
 
     MAT.projCore = bas(0xffe066);
-    MAT.gem = bas(0x6ff2ff);
+    MAT.vcol = bas(0xffffff, { vertexColors: true });
+    MAT.shockBase = bas(0xffffff, { transparent: true, opacity: 0.8, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide });
+    MAT.energy = bas(0xffffff, { vertexColors: true });
+    MAT.energyHalo = bas(0xffe08a, { transparent: true, opacity: 0.85, blending: THREE.AdditiveBlending, depthWrite: false });
     MAT.blade = bas(0x9ff5ff);
     MAT.blobShadow = new THREE.MeshBasicMaterial({ color: 0x0a0a1e, transparent: true, opacity: 0.26, depthWrite: false });
 
@@ -786,21 +1095,31 @@
       const sp = new THREE.Sprite(m); sp.visible = false; scene.add(sp);
       parts.push({ mesh: sp, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, life: 0, max: 1, size: 1, grav: 0 });
     }
-    // 弹幕池
+    // 弹幕池（光弹 / 少女零食 / 少年回旋双刀共用，发射时切换几何体）
     for (let i = 0; i < PROJ_MAX; i++) {
       const g = new THREE.Group();
-      const core = new THREE.Mesh(GEO.projCore, MAT.projCore.clone());
+      const core = new THREE.Mesh(GEO.projCore, MAT.projCore);
       const glow = glowSprite(0xffb23d, 1.25, 0.95);
       g.add(core); g.add(glow); g.visible = false; scene.add(g);
-      projs.push({ active: false, mesh: g, core, glow, x: 0, y: 0, z: 0, vx: 0, vz: 0, life: 0, pierce: 0, size: 1, dmg: 0, crit: false, hit: [] });
+      projs.push({
+        active: false, mesh: g, core, glow, kind: 'orb',
+        x: 0, y: 0, z: 0, vx: 0, vz: 0, life: 0, pierce: 0, size: 1, dmg: 0, crit: false, hit: [],
+        t: 0, returning: false, rspd: 0, snack: -1
+      });
     }
-    // 经验宝石池
+    // 能量宝石池（切面晶核 + 辉光 + 大宝石光环）
     for (let i = 0; i < GEM_MAX; i++) {
       const g = new THREE.Group();
-      const m = new THREE.Mesh(GEO.gem, MAT.gem);
-      const gl = glowSprite(0x49d8ff, 0.95, 0.7);
-      g.add(m); g.add(gl); g.visible = false; scene.add(g);
-      gems.push({ active: false, mesh: g, x: 0, z: 0, vx: 0, vz: 0, vt: 0, val: 1, pulled: false, spd: 0, phase: 0 });
+      const gl = glowSprite(0x49d8ff, 1.0, 0.7);
+      const core = new THREE.Mesh(GEO.energy.small, MAT.energy);
+      const halo = new THREE.Mesh(GEO.energyHalo, MAT.energyHalo);
+      halo.visible = false;
+      g.add(gl); g.add(core); g.add(halo);
+      g.visible = false; scene.add(g);
+      gems.push({
+        active: false, mesh: g, core, halo, glow: gl, base: 1,
+        x: 0, z: 0, vx: 0, vz: 0, vt: 0, val: 1, tier: 1, pulled: false, spd: 0, phase: 0, pop: 0, trail: 0
+      });
     }
     // 环绕光刃
     for (let i = 0; i < MAX_BLADES; i++) {
@@ -809,6 +1128,13 @@
       const gl = glowSprite(0x6fe6ff, 1.35, 0.8);
       g.add(m); g.add(gl); g.visible = false; scene.add(g);
       blades.push({ g, spin: m, glow: gl });
+    }
+
+    // 零食爆炸冲击波光环池
+    for (let i = 0; i < 8; i++) {
+      const m = new THREE.Mesh(GEO.shock, MAT.shockBase.clone());
+      m.visible = false; scene.add(m);
+      shocks.push({ mesh: m, life: 0, max: 0.34, r: 2 });
     }
 
     // 玩家脚下光环
@@ -821,28 +1147,68 @@
   }
 
   function buildWorld() {
-    // 天空穹顶（黄昏渐变）
-    const skyMat = new THREE.ShaderMaterial({
+    // ---------- 天空穹顶（黄昏渐变 + 落日辉光 + 闪烁星点 + 晚霞） ----------
+    skyMat = new THREE.ShaderMaterial({
       side: THREE.BackSide, depthWrite: false, fog: false,
       uniforms: {
-        cTop: { value: new THREE.Color(0x182058) },
-        cMid: { value: new THREE.Color(0xb25f86) },
-        cBot: { value: new THREE.Color(0x6f4f93) }
+        cTop: { value: new THREE.Color(0x121a4e) },
+        cMid: { value: new THREE.Color(0xb55d88) },
+        cBot: { value: new THREE.Color(0x6f4f93) },
+        cSun: { value: new THREE.Color(0xffb070) },
+        sunDir: { value: new THREE.Vector3(-0.42, 0.16, -0.89).normalize() },
+        time: { value: 0 }
       },
       vertexShader: 'varying vec3 vDir; void main(){ vDir = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
-      fragmentShader: 'varying vec3 vDir; uniform vec3 cTop; uniform vec3 cMid; uniform vec3 cBot; void main(){ float h = vDir.y; vec3 c = mix(cBot, cMid, smoothstep(-0.04, 0.22, h)); c = mix(c, cTop, smoothstep(0.16, 0.72, h)); gl_FragColor = vec4(c, 1.0); }'
+      fragmentShader: [
+        'varying vec3 vDir;',
+        'uniform vec3 cTop, cMid, cBot, cSun, sunDir;',
+        'uniform float time;',
+        'float hash(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }',
+        'float noise(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);',
+        '  return mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), f.x), mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), f.x), f.y); }',
+        'void main(){',
+        '  vec3 d = normalize(vDir); float h = d.y;',
+        '  vec3 c = mix(cBot, cMid, smoothstep(-0.05, 0.20, h));',
+        '  c = mix(c, cTop, smoothstep(0.15, 0.78, h));',
+        '  float sd = max(dot(d, normalize(sunDir)), 0.0);',
+        '  c += cSun * (pow(sd, 5.0) * 0.30 + pow(sd, 42.0) * 0.42);',
+        '  vec2 sp = d.xz / max(0.18, 0.6 + h) * 42.0;',
+        '  vec2 id = floor(sp); vec2 f = fract(sp) - 0.5;',
+        '  float rn = hash(id);',
+        '  float star = smoothstep(0.12, 0.0, length(f + (vec2(hash(id + 3.1), hash(id + 7.7)) - 0.5) * 0.55));',
+        '  star *= step(0.90, rn) * (0.5 + 0.5 * sin(time * 1.8 + rn * 63.0));',
+        '  c += vec3(0.85, 0.9, 1.0) * star * smoothstep(0.10, 0.45, h) * 0.85;',
+        '  float cl = noise(vec2(atan(d.z, d.x) * 1.6 + time * 0.012, d.y * 5.0));',
+        '  float band = smoothstep(0.02, 0.16, h) * smoothstep(0.52, 0.18, h);',
+        '  c += vec3(1.0, 0.66, 0.55) * smoothstep(0.55, 0.92, cl) * band * 0.14;',
+        '  gl_FragColor = vec4(c, 1.0);',
+        '}'
+      ].join('\n')
     });
-    const sky = new THREE.Mesh(new THREE.SphereGeometry(110, 24, 12), skyMat);
+    const sky = new THREE.Mesh(new THREE.SphereGeometry(110, 32, 16), skyMat);
     sky.renderOrder = -10;
     scene.add(sky);
 
-    // 外层水面
-    const waterGeo = new THREE.CircleGeometry(100, 48).rotateX(-Math.PI / 2);
+    // 落日（与天空着色器的暖光对齐，关闭雾避免被雾色吞掉）
+    const sunDir = new THREE.Vector3(-0.42, 0.145, -0.89).normalize();
+    const sunHalo = glowSprite(0xff8e52, 34, 0.26);
+    sunHalo.position.copy(sunDir).multiplyScalar(100); sunHalo.material.fog = false; scene.add(sunHalo);
+    const sunCore = glowSprite(0xfff2c8, 9, 0.9);
+    sunCore.position.copy(sunDir).multiplyScalar(100); sunCore.material.fog = false; scene.add(sunCore);
+
+    // 外层水面（波纹贴图缓慢流动）
+    const waterGeo = new THREE.CircleGeometry(100, 64).rotateX(-Math.PI / 2);
     const water = new THREE.Mesh(waterGeo, MAT.water);
     water.position.y = -0.55;
     scene.add(water);
 
-    // 荒原地面 + 岛缘
+    // 岛缘辉光
+    const shore = new THREE.Mesh(GEO.shoreRing, MAT.shore);
+    shore.position.y = -0.545; scene.add(shore);
+    const shoreEdge = new THREE.Mesh(GEO.shoreEdge, MAT.shoreEdge);
+    shoreEdge.position.y = -0.535; scene.add(shoreEdge);
+
+    // 荒原地面（带程序化草地贴图）+ 岛缘
     const ground = new THREE.Mesh(GEO.ground, MAT.ground);
     ground.receiveShadow = true;
     scene.add(ground);
@@ -850,14 +1216,21 @@
     rim.position.y = -0.55;
     scene.add(rim);
 
-    // 地面色块
-    for (let i = 0; i < 11; i++) {
-      const a = rnd() * Math.PI * 2, r = 3 + rnd() * (ARENA_R - 4);
-      const m = new THREE.Mesh(GEO.patch, MAT.patches[i % MAT.patches.length]);
-      const s = 1.1 + rnd() * 2.1;
-      m.position.set(Math.cos(a) * r, 0.012 + i * 0.0012, Math.sin(a) * r);
-      m.scale.set(s * (0.8 + rnd() * 0.5), 1, s);
+    // 出生点符文圈（缓慢旋转的暖色法阵）
+    runes = new THREE.Mesh(GEO.runePlane, MAT.rune);
+    runes.position.y = 0.024;
+    runes.renderOrder = 1;
+    scene.add(runes);
+
+    // 出生点周围的碎石板
+    for (let i = 0; i < 9; i++) {
+      const a = i / 9 * Math.PI * 2 + rnd() * 0.35, rr = 2.78 + rnd() * 0.55;
+      const m = new THREE.Mesh(GEO.slab, rnd() < 0.5 ? MAT.slab : MAT.slabD);
+      const sc = 0.36 + rnd() * 0.3;
+      m.position.set(Math.cos(a) * rr, 0.028, Math.sin(a) * rr);
+      m.scale.set(sc * (0.8 + rnd() * 0.4), 1, sc);
       m.rotation.y = rnd() * 6.28;
+      m.receiveShadow = true;
       scene.add(m);
     }
 
@@ -893,7 +1266,33 @@
       fadeObjs.push({ x: g.position.x, z: g.position.z, r: sc * 1.05, mats: [mTrunk, mC1, mC2], op: 1, last: -1 });
     }
 
-    // 发光水晶
+    // 断柱遗迹（带碰撞，挡到主角时变半透明）
+    const pillarSpots = [[14.7, 0.42, 1.15], [13.9, 2.05, 0.85], [15.1, 3.62, 1.32], [14.0, 5.25, 0.95]];
+    for (let i = 0; i < pillarSpots.length; i++) {
+      const pr = pillarSpots[i][0], pa = pillarSpots[i][1], ph = pillarSpots[i][2];
+      const g = new THREE.Group();
+      const sc = 0.9 + rnd() * 0.32;
+      const mBody = MAT.pillar.clone(); mBody.transparent = true;
+      const mTop = MAT.pillarD.clone(); mTop.transparent = true;
+      const body = new THREE.Mesh(GEO.pillar, mBody);
+      body.scale.set(sc, ph * 2.1, sc); body.position.y = ph * 1.05;
+      body.castShadow = true; body.receiveShadow = true; g.add(body);
+      const cap = new THREE.Mesh(GEO.pillarCap, mTop);
+      cap.scale.set(sc, 1, sc); cap.position.set(0, ph * 2.1 + 0.06, 0);
+      cap.rotation.z = (rnd() - 0.5) * 0.55; cap.rotation.x = (rnd() - 0.5) * 0.35;
+      cap.castShadow = true; g.add(cap);
+      const band = new THREE.Mesh(GEO.pillarBand, MAT.runeBand);
+      band.scale.set(sc, 1, sc); band.position.y = ph * 1.2; g.add(band);
+      const gl = glowSprite(0xffd18a, 1.8, 0.2);
+      gl.position.y = ph * 1.2; g.add(gl);
+      g.position.set(Math.cos(pa) * pr, 0, Math.sin(pa) * pr);
+      g.rotation.y = rnd() * 6.28;
+      scene.add(g);
+      obstacles.push({ x: g.position.x, z: g.position.z, r: 0.55 * sc });
+      fadeObjs.push({ x: g.position.x, z: g.position.z, r: 0.98 * sc, mats: [mBody, mTop], op: 1, last: -1 });
+    }
+
+    // 发光水晶（部分带向上淡出的光柱）
     for (let i = 0; i < 10; i++) {
       const a = i / 10 * Math.PI * 2 + rnd() * 0.6, r = 14.2 + rnd() * 6.6;
       const g = new THREE.Group();
@@ -909,15 +1308,22 @@
         m.rotation.y = rnd() * 3;
         g.add(m);
       }
-      const gl = glowSprite(MAT.crystals[ci].color.getHex(), 2.4 * sc, 0.34);
+      const glowCol = MAT.crystals[ci].color.getHex();
+      const gl = glowSprite(glowCol, 2.4 * sc, 0.34);
       gl.position.y = 0.62 * sc;
       g.add(gl);
+      if (!IS_TOUCH || i % 2 === 0) {
+        const bMat = new THREE.MeshBasicMaterial({ map: beamTex, color: glowCol, transparent: true, opacity: 0.17, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, fog: false });
+        const beam = new THREE.Mesh(GEO.beam, bMat);
+        beam.position.y = 3.5; beam.scale.set(sc * 0.9, 1, sc * 0.9);
+        g.add(beam);
+      }
       g.position.set(Math.cos(a) * r, 0, Math.sin(a) * r);
       scene.add(g);
     }
 
     // 草丛
-    for (let i = 0; i < 34; i++) {
+    for (let i = 0; i < 46; i++) {
       const a = rnd() * Math.PI * 2, r = 2.2 + rnd() * 19.0;
       const sc = 0.65 + rnd() * 0.9;
       const m = new THREE.Mesh(GEO.tuft, MAT.tuft[i % 3]);
@@ -925,6 +1331,31 @@
       m.scale.set(sc, sc, sc);
       m.rotation.set((rnd() - 0.5) * 0.22, rnd() * 3, (rnd() - 0.5) * 0.22);
       scene.add(m);
+    }
+
+    // 发光蘑菇丛（每丛 2 朵，大朵带柔光）
+    for (let i = 0; i < 10; i++) {
+      const a = rnd() * Math.PI * 2, r = 4.2 + rnd() * 15.0;
+      const g = new THREE.Group();
+      const capMat = MAT.mushCaps[i % MAT.mushCaps.length];
+      for (let k = 0; k < 2; k++) {
+        const sc = 0.75 + rnd() * 0.75;
+        const st = new THREE.Mesh(GEO.mushStem, MAT.mushStem);
+        st.scale.setScalar(sc);
+        st.position.set((k - 0.5) * 0.24, 0.13 * sc, (rnd() - 0.5) * 0.18);
+        st.rotation.z = (rnd() - 0.5) * 0.35;
+        const cap = new THREE.Mesh(GEO.mushCap, capMat);
+        cap.scale.setScalar(sc * 1.25);
+        cap.position.set(st.position.x, st.position.y + 0.175 * sc, st.position.z);
+        g.add(st); g.add(cap);
+      }
+      if (i % 2 === 0) {
+        const gl = glowSprite(capMat.color.getHex(), 1.15, 0.3);
+        gl.position.y = 0.34; g.add(gl);
+      }
+      g.position.set(Math.cos(a) * r, 0, Math.sin(a) * r);
+      g.rotation.y = rnd() * 6.28;
+      scene.add(g);
     }
 
     // 小花（纯装饰，给场地添点颜色）
@@ -967,6 +1398,21 @@
       blending: THREE.AdditiveBlending, depthWrite: false, sizeAttenuation: true
     }));
     scene.add(fireflies);
+
+    // 低空漂浮的微光尘
+    const MOTE_N = 70, mg = new THREE.BufferGeometry(), ma = new Float32Array(MOTE_N * 3);
+    for (let i = 0; i < MOTE_N; i++) {
+      const a = rnd() * Math.PI * 2, r = 2.5 + rnd() * 19;
+      ma[i * 3] = Math.cos(a) * r;
+      ma[i * 3 + 1] = 0.25 + rnd() * 2.6;
+      ma[i * 3 + 2] = Math.sin(a) * r;
+    }
+    mg.setAttribute('position', new THREE.BufferAttribute(ma, 3));
+    motes = new THREE.Points(mg, new THREE.PointsMaterial({
+      map: GLOW_TEX, color: 0xffe4b0, size: 0.16, transparent: true, opacity: 0.55,
+      blending: THREE.AdditiveBlending, depthWrite: false, sizeAttenuation: true
+    }));
+    scene.add(motes);
   }
 
   // ======================================================================
@@ -975,8 +1421,8 @@
   //  原来的小胖墩 / 粉兔兔 / 小狐狸已缩小后改为游戏里的怪物
   // ======================================================================
   const MODELS = [
-    { id: 'girl', name: '金发少女', desc: '金色侧马尾 · 青蓝短外套 · 元气满满', color: '#ffd36b', scale: 1.0 },
-    { id: 'boy',  name: '白发少年', desc: '银白刺猬头 · 蓝黑长外套 · 棕色披肩', color: '#bfe3ff', scale: 1.0 }
+    { id: 'girl', name: '金发少女', desc: '金色侧马尾 · 青蓝短外套 · 投掷零食炸弹（范围伤害）', color: '#ffd36b', scale: 1.0 },
+    { id: 'boy',  name: '白发少年', desc: '银白刺猬头 · 蓝黑长外套 · 回旋双刀（飞出折返）', color: '#bfe3ff', scale: 1.0 }
   ];
   let modelId = 'girl';
   try {
@@ -1942,40 +2388,127 @@
     const dx = target.x - P.x, dz = target.z - P.z, len = Math.hypot(dx, dz) || 1;
     const ux = dx / len, uz = dz / len;
     const n = Math.max(1, S.projCount);
+    const kind = modelId === 'boy' ? 'blade' : (modelId === 'girl' ? 'snack' : 'orb');
     for (let i = 0; i < n; i++) {
       const off = (i - (n - 1) / 2) * 0.13;
       const c = Math.cos(off), s = Math.sin(off);
       const vx = ux * c - uz * s, vz = ux * s + uz * c;
       const pr = acquireProj(); if (!pr) continue;
       const crit = Math.random() < S.crit;
-      pr.active = true;
+      pr.active = true; pr.kind = kind; pr.t = 0; pr.returning = false; pr.rspd = 0; pr.snack = -1;
       pr.x = P.x + vx * 0.65; pr.z = P.z + vz * 0.65; pr.y = 0.95;
-      const sp = 18;
+      let sp = 18, life = 1.05, dmgMul = 1, scaleMul = 1;
+      if (kind === 'blade') { sp = 16.5; life = 2.6; dmgMul = 1.1; scaleMul = 1.25; }
+      else if (kind === 'snack') { scaleMul = 1.3; }
       pr.vx = vx * sp; pr.vz = vz * sp;
-      pr.life = 1.05; pr.pierce = S.pierce; pr.size = S.projSize;
-      pr.dmg = S.dmg * (crit ? S.critMul : 1); pr.crit = crit;
+      pr.life = life; pr.pierce = S.pierce; pr.size = S.projSize;
+      pr.dmg = S.dmg * dmgMul * (crit ? S.critMul : 1); pr.crit = crit;
       pr.hit.length = 0;
       pr.mesh.visible = true;
-      pr.mesh.scale.setScalar((1 + (S.projSize - 1) * 0.6) * (crit ? 1.5 : 1));
-      pr.core.material.color.setHex(crit ? 0xffffff : 0xffe066);
-      pr.glow.material.color.setHex(crit ? 0xfff1b0 : 0xffb23d);
+      pr.mesh.scale.setScalar((1 + (S.projSize - 1) * 0.6) * (crit ? 1.5 : 1) * scaleMul);
+      if (kind === 'snack') {
+        const si = Math.floor(Math.random() * SNACKS.length);
+        pr.snack = si;
+        const sn = SNACKS[si];
+        pr.core.geometry = sn.geo; pr.core.material = MAT.vcol;
+        pr.core.rotation.set(Math.random() * 6.28, Math.random() * 6.28, Math.random() * 6.28);
+        pr.glow.material.color.setHex(crit ? 0xfff3c4 : sn.glow);
+        pr.glow.material.opacity = crit ? 0.78 : 0.55;
+        pr.glow.scale.set(0.95, 0.95, 1);
+      } else if (kind === 'blade') {
+        pr.core.geometry = GEO.boomerang; pr.core.material = MAT.vcol;
+        pr.core.rotation.set(0, Math.random() * 6.28, 0);
+        pr.glow.material.color.setHex(crit ? 0xffffff : 0x8fe8ff);
+        pr.glow.material.opacity = crit ? 0.75 : 0.5;
+        pr.glow.scale.set(1.1, 1.1, 1);
+      } else {
+        pr.core.geometry = GEO.projCore; pr.core.material = MAT.projCore;
+        pr.core.rotation.set(0, 0, 0);
+        pr.glow.material.color.setHex(crit ? 0xfff1b0 : 0xffb23d);
+        pr.glow.material.opacity = 0.9;
+        pr.glow.scale.set(1.25, 1.25, 1);
+      }
       pr.mesh.position.set(pr.x, pr.y, pr.z);
     }
+  }
+
+  // 少女零食：命中后的小范围爆炸（冲击波 + 对周围敌人造成溅射）
+  function explosionAt(x, z, radius, dmg, exclude, crit, shockColor) {
+    for (let k = 0; k < enemies.length; k++) {
+      const t = enemies[k]; if (t.dead || t === exclude) continue;
+      const dx = t.x - x, dz = t.z - z, rr = radius + t.r;
+      if (dx * dx + dz * dz > rr * rr) continue;
+      hitEnemy(t, dmg, false, dx || 0.01, dz || 0.01);
+    }
+    spawnShock(x, z, radius, shockColor == null ? '#ffd9a0' : shockColor);
+    spawnBurst(x, 0.85, z, '#ffe0b0', 7, 3.6, 0.34, 0.5);
+    if (crit) spawnBurst(x, 0.85, z, '#fff6c2', 3, 4.4, 0.38, 0.45);
+  }
+
+  function spawnShock(x, z, radius, color) {
+    const sh = shocks[shockCursor]; shockCursor = (shockCursor + 1) % shocks.length;
+    sh.life = sh.max; sh.r = radius;
+    sh.mesh.visible = true;
+    sh.mesh.position.set(x, 0.07, z);
+    sh.mesh.material.color.set(color);
+    sh.mesh.scale.set(radius * 0.3, 1, radius * 0.3);
   }
 
   function updateProjectiles(dt) {
     for (let i = 0; i < projs.length; i++) {
       const p = projs[i]; if (!p.active) continue;
-      p.x += p.vx * dt; p.z += p.vz * dt; p.life -= dt;
-      p.mesh.position.set(p.x, p.y + Math.sin(p.life * 26) * 0.05, p.z);
-      if (p.life <= 0 || p.x * p.x + p.z * p.z > 34 * 34) { killProj(p); continue; }
-      const hr = 0.42 * p.size;
+      const isBlade = p.kind === 'blade';
+      if (isBlade) {
+        // 回旋双刀：向前减速飞出，随后折返追回主角
+        p.t += dt;
+        if (!p.returning) {
+          const sp = Math.hypot(p.vx, p.vz) || 0.001;
+          const ns = sp - 17 * dt;
+          if (p.t > 0.92 || ns <= 0.2) { p.returning = true; p.rspd = 4; }
+          else { p.vx *= ns / sp; p.vz *= ns / sp; }
+          p.x += p.vx * dt; p.z += p.vz * dt;
+        } else {
+          const dx = P.x - p.x, dz = P.z - p.z, d = Math.hypot(dx, dz) || 0.001;
+          p.rspd = Math.min(21, p.rspd + 36 * dt);
+          const step = Math.min(d, p.rspd * dt);
+          p.x += dx / d * step; p.z += dz / d * step;
+          if (d < 0.9) { killProj(p); continue; }
+        }
+        p.life -= dt;
+        if (p.life <= 0 || p.x * p.x + p.z * p.z > 34 * 34) { killProj(p); continue; }
+        p.mesh.position.set(p.x, p.y + Math.sin(p.t * 12) * 0.06, p.z);
+        p.core.rotation.y += dt * (p.returning ? 27 : 20);
+        p.core.rotation.z = 0.18 + Math.sin(p.t * 10) * 0.22;
+        p.core.rotation.x = Math.sin(p.t * 7) * 0.12;
+      } else {
+        p.x += p.vx * dt; p.z += p.vz * dt; p.life -= dt;
+        if (p.life <= 0 || p.x * p.x + p.z * p.z > 34 * 34) { killProj(p); continue; }
+        p.mesh.position.set(p.x, p.y + Math.sin(p.life * 26) * 0.05, p.z);
+        if (p.kind === 'snack') {
+          p.core.rotation.x += dt * 3.0; p.core.rotation.y += dt * 4.4; p.core.rotation.z += dt * 1.2;
+        }
+      }
+      const hr = (isBlade ? 0.68 : 0.42) * p.size;
       for (let j = 0; j < enemies.length; j++) {
         const e = enemies[j]; if (e.dead) continue;
         const dx = e.x - p.x, dz = e.z - p.z, rr = e.r + hr;
-        if (dx * dx + dz * dz < rr * rr) {
-          if (p.hit.indexOf(e) >= 0) continue;
-          p.hit.push(e);
+        if (dx * dx + dz * dz >= rr * rr) continue;
+        if (p.hit.indexOf(e) >= 0) continue;
+        if (p.pierce < 0) { if (isBlade) continue; killProj(p); break; }
+        p.hit.push(e);
+        if (p.kind === 'snack') {
+          hitEnemy(e, p.dmg, p.crit, p.vx, p.vz);
+          const sn = SNACKS[p.snack] || SNACKS[0];
+          spawnBurst(p.x, 0.95, p.z, p.crit ? '#fff6c2' : sn.burst, p.crit ? 5 : 3, 3.2, 0.26, 0.34);
+          explosionAt(p.x, p.z, 2.0, p.dmg * 0.42, e, p.crit, sn.glow);
+          p.pierce--;
+          if (p.pierce < 0) { killProj(p); break; }
+        } else if (isBlade) {
+          const kx = p.returning ? (p.x - P.x) : p.vx, kz = p.returning ? (p.z - P.z) : p.vz;
+          hitEnemy(e, p.dmg, p.crit, kx, kz);
+          spawnBurst(p.x, 0.95, p.z, p.crit ? '#fff6c2' : '#8ff0ff', p.crit ? 5 : 3, 3.2, 0.26, 0.34);
+          p.pierce--;
+        } else {
           hitEnemy(e, p.dmg, p.crit, p.vx, p.vz);
           spawnBurst(p.x, 0.95, p.z, p.crit ? '#fff6c2' : '#ffd166', p.crit ? 5 : 3, 3.2, 0.26, 0.34);
           p.pierce--;
@@ -2049,15 +2582,32 @@
     }
   }
 
+  // 能量宝石三档外观：小=青蓝晶、中=紫晶（精英掉落）、大=金色能量核心（大怪掉落）
+  const ENERGY_TIERS = {
+    1: { geo: 'small', scale: 1.0, glow: 0x49d8ff, glowSize: 0.95, burst: '#7be0ff' },
+    2: { geo: 'mid', scale: 1.16, glow: 0xa87cff, glowSize: 1.15, burst: '#c9a6ff' },
+    3: { geo: 'big', scale: 1.52, glow: 0xffbf47, glowSize: 1.6, burst: '#ffe08a' }
+  };
+  function energyTier(val) { return val >= 3 ? 3 : val >= 2 ? 2 : 1; }
+
   function dropGem(x, z, val, big) {
     const g = gems[gemCursor]; gemCursor = (gemCursor + 1) % GEM_MAX;
-    g.active = true; g.val = val || 1; g.big = !!big;
+    const tier = big ? 3 : energyTier(val);
+    const cfg = ENERGY_TIERS[tier];
+    g.active = true; g.val = val || 1; g.big = tier === 3; g.tier = tier; g.base = cfg.scale;
     const a = Math.random() * Math.PI * 2, sp = 1.2 + Math.random() * 2.2;
     g.x = x; g.z = z; g.vx = Math.cos(a) * sp; g.vz = Math.sin(a) * sp;
-    g.vt = 0.32; g.pulled = false; g.spd = 0; g.phase = Math.random() * 6.28;
-    g.mesh.visible = true;
+    g.vt = 0.32; g.pulled = false; g.spd = 0; g.phase = Math.random() * 6.28; g.pop = 0; g.trail = 0;
+    g.core.geometry = GEO.energy[cfg.geo];
+    g.core.rotation.set(0, Math.random() * 6.28, 0);
+    g.halo.visible = tier === 3;
+    g.halo.scale.set(1, 1, 1);
+    g.glow.material.color.setHex(cfg.glow);
+    g.glow.material.opacity = 0.66;
+    g.glow.scale.set(cfg.glowSize, cfg.glowSize, 1);
+    g.mesh.scale.setScalar(cfg.scale * 0.3);
     g.mesh.position.set(x, 0.5, z);
-    g.mesh.scale.setScalar(big ? 1.5 : 1);
+    g.mesh.visible = true;
   }
 
   function updateGems(dt) {
@@ -2065,6 +2615,7 @@
     for (let i = 0; i < gems.length; i++) {
       const g = gems[i]; if (!g.active) continue;
       g.phase += dt;
+      const cfg = ENERGY_TIERS[g.tier] || ENERGY_TIERS[1];
       if (g.vt > 0) {
         g.vt -= dt;
         g.x += g.vx * dt; g.z += g.vz * dt;
@@ -2077,13 +2628,31 @@
         const step = Math.min(d, g.spd * dt);
         g.x += dx / d * step; g.z += dz / d * step;
         dx = P.x - g.x; dz = P.z - g.z; d = Math.hypot(dx, dz) || 0.001;
+        if (g.tier >= 2) {   // 中/大宝石被吸引时拖出细碎光点
+          g.trail -= dt;
+          if (g.trail <= 0) { g.trail = 0.08; spawnBurst(g.x, 0.62, g.z, cfg.burst, 1, 0.5, 0.26, 0.30); }
+        }
       }
-      const gy = 0.5 + Math.sin(g.phase * 3) * 0.09 + (g.vt > 0 ? Math.sin(Math.max(0, g.vt) * 10) * 1.1 : 0);
+      // 弹出 → 悬浮旋转
+      g.pop = Math.min(1, g.pop + dt * 5.2);
+      const pk = g.pop;
+      const popEase = 1 + 2.4 * Math.pow(pk - 1, 3) + 1.4 * Math.pow(pk - 1, 2);
+      const spinK = g.pulled ? 2.4 : 1;
+      const gy = 0.5 + Math.sin(g.phase * 3) * 0.085 + (g.vt > 0 ? Math.sin(Math.max(0, g.vt) * 10) * 1.1 : 0);
       g.mesh.position.set(g.x, gy, g.z);
-      g.mesh.children[0].rotation.y += dt * 3.2;
+      g.mesh.scale.setScalar(g.base * (0.35 + 0.65 * popEase));
+      g.core.rotation.y += dt * 3.4 * spinK;
+      g.core.rotation.x = Math.sin(g.phase * 1.35) * 0.14;
+      g.core.rotation.z = Math.sin(g.phase * 0.95 + 1.2) * 0.09;
+      g.glow.material.opacity = (g.pulled ? 0.88 : 0.62) + Math.sin(g.phase * 4.2) * 0.08;
+      if (g.halo.visible) {
+        g.halo.rotation.y -= dt * 2.6 * spinK;
+        const hp = 1 + Math.sin(g.phase * 4.6) * 0.07;
+        g.halo.scale.set(hp, 1, hp);
+      }
       if (g.vt <= 0 && d < 0.62) {
         g.active = false; g.pulled = false; g.spd = 0; g.mesh.visible = false;
-        spawnBurst(g.x, 0.7, g.z, '#7be0ff', 2, 1.8, 0.24, 0.36);
+        spawnBurst(g.x, 0.7, g.z, cfg.burst, g.tier >= 3 ? 7 : 3, g.tier >= 3 ? 3.2 : 1.9, 0.32, g.tier >= 3 ? 0.5 : 0.32);
         gemSfx();
         gainXp(g.val);
         if (state !== 'playing') return;
@@ -2138,7 +2707,20 @@
       ring.scale.set(rs, 1, rs);
       ring.material.opacity = (state === 'playing' ? 0.34 : 0.26) + Math.sin(worldTime * 3.2) * 0.08;
     }
+    for (let i = 0; i < shocks.length; i++) {
+      const sh = shocks[i]; if (sh.life <= 0) continue;
+      sh.life -= dt;
+      if (sh.life <= 0) { sh.mesh.visible = false; continue; }
+      const k = 1 - sh.life / sh.max;
+      const sc = sh.r * (0.3 + 0.7 * k);
+      sh.mesh.scale.set(sc, 1, sc);
+      sh.mesh.material.opacity = 0.75 * (1 - k);
+    }
     if (fireflies) fireflies.rotation.y = worldTime * 0.02;
+    if (skyMat) skyMat.uniforms.time.value = worldTime;
+    if (waterTex) { waterTex.offset.x = worldTime * 0.0045; waterTex.offset.y = worldTime * 0.0022; }
+    if (runes) runes.rotation.y = worldTime * 0.07;
+    if (motes) { motes.rotation.y = -worldTime * 0.03; motes.position.y = Math.sin(worldTime * 0.45) * 0.14; }
   }
 
   // ======================================================================
@@ -2727,7 +3309,7 @@
         <h1>荒原<span>幸存者</span><em>3D</em></h1>
         <p class="lead">挑一位主角，在黄昏荒原上<b>自动攻击</b>涌来的怪物。收集经验、升级祝福，撑过 <b>3 分钟</b> 就能通关！</p>
         <div class="model-pick">
-          <div class="model-label"><b>选择主角（仅外观不同）</b><span id="modelDesc">${cur.desc}</span></div>
+          <div class="model-label"><b>选择主角（攻击方式不同）</b><span id="modelDesc">${cur.desc}</span></div>
           <div class="model-row" id="modelRow">
             ${MODELS.map(m => `<button class="model-chip${m.id === modelId ? ' on' : ''}" type="button" data-model="${m.id}" title="${m.desc}">${modelChipSVG(m.id)}<span>${m.name}</span></button>`).join('')}
           </div>
@@ -2796,6 +3378,7 @@
     }
     enemies.length = 0;
     for (let i = 0; i < projs.length; i++) { projs[i].active = false; projs[i].mesh.visible = false; projs[i].hit.length = 0; }
+    for (let i = 0; i < shocks.length; i++) { shocks[i].life = 0; shocks[i].mesh.visible = false; }
     for (let i = 0; i < gems.length; i++) { gems[i].active = false; gems[i].mesh.visible = false; }
     for (let i = 0; i < parts.length; i++) { parts[i].life = 0; parts[i].mesh.visible = false; }
     for (let i = 0; i < blades.length; i++) blades[i].g.visible = false;
@@ -3064,16 +3647,16 @@
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 
     scene = new THREE.Scene();
-    scene.fog = new THREE.Fog(0x6a4b8f, 19, 42);
+    scene.fog = new THREE.Fog(0x744e97, 20, 46);
 
     camera = new THREE.PerspectiveCamera(46, window.innerWidth / window.innerHeight, 0.1, 220);
 
     // 灯光
-    const hemi = new THREE.HemisphereLight(0xffd7b5, 0x2a3566, 0.66);
+    const hemi = new THREE.HemisphereLight(0xffd4b2, 0x2c3a6e, 0.70);
     scene.add(hemi);
-    const amb = new THREE.AmbientLight(0x8a7fd0, 0.2);
+    const amb = new THREE.AmbientLight(0x8a7fd0, 0.22);
     scene.add(amb);
-    sun = new THREE.DirectionalLight(0xffd6a6, 1.0);
+    sun = new THREE.DirectionalLight(0xffd6a6, 1.02);
     sun.position.set(-9, 16, 7);
     sun.castShadow = true;
     const shadowSize = IS_TOUCH ? 512 : 1024;
@@ -3112,9 +3695,10 @@
     get enemies() { return enemies; }, get projs() { return projs; }, get gems() { return gems; },
     get elapsed() { return elapsed; }, get kills() { return kills; }, get taken() { return taken; },
     start: startGame, menu: backToMenu, pick: pickCard, finish: finishRun, jump: doJump, setModel: setPlayerModel,
-    spawn: (kind, r) => spawnEnemy(kind, r), get enemyLook() { return ENEMY_LOOK; },
+    spawn: (kind, r) => spawnEnemy(kind, r), drop: (x, z, val, big) => dropGem(x, z, val, big), get enemyLook() { return ENEMY_LOOK; },
     get modelId() { return modelId; }, get models() { return MODELS; }, get glbMode() { return glbMode; }, get modelHolders() { return modelHolders; },
-    setTime(t) { elapsed = t; }, setHp(v) { P.hp = v; }
+    setTime(t) { elapsed = t; }, setHp(v) { P.hp = v; },
+    get renderInfo() { return renderer && renderer.info ? { calls: renderer.info.render.calls, tris: renderer.info.render.triangles, textures: renderer.info.memory.textures, geos: renderer.info.memory.geometries } : null; }
   };
   window.__BOT__ = false;
   window.__AUTO_PICK__ = false;
