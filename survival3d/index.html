@@ -555,7 +555,7 @@
   const BEST_KEY = 'survival3d-best-v1';
   const MUTE_KEY = 'survival3d-mute';
   const MODEL_KEY = 'survival3d-model-v1';
-  const GAME_VER = 'v1.17';          // 发布新版本时改这里：菜单会显示，旧缓存页面也会自动检测更新
+  const GAME_VER = 'v1.18';          // 发布新版本时改这里：菜单会显示，旧缓存页面也会自动检测更新
 
   // 跳跃手感
   const GRAVITY = 26;            // 重力加速度
@@ -627,6 +627,12 @@
   const BOSS_SONIC_SPEED = 7.5;    // 音波扩散速度（单位/秒）
   const BOSS_SONIC_DMG = 30;       // 音波命中伤害
   const BOSS_SONIC_JUMP = 0.95;   // 玩家离地超过此高度可躲过贴地音波
+  // 大笑释放的环形弹幕（一圈敌方光弹，走位/跳跃/翻滚可躲）
+  const BOSS_ORB_COUNT = 18;      // 一圈光弹数量
+  const BOSS_ORB_SPEED = 5.2;     // 光弹飞行速度（单位/秒）
+  const BOSS_ORB_R = 0.45;        // 光弹命中半径
+  const BOSS_ORB_Y = 0.72;        // 光弹飞行高度
+  const BOSS_ORB_LIFE = 2.4;      // 光弹存活时长（飞出场地后销毁）
 
   const UPGRADES = [
     { id: 'dmg', name: '能量增幅', tag: '攻击', max: 5, desc: '所有攻击伤害 +25%', apply() { S.dmg *= 1.25; } },
@@ -685,7 +691,7 @@
   let glbMode = false;        // 当前主角是否使用 GLB 模型
   let GLOW_TEX;
   const GEO = {}, MAT = {};
-  const enemies = [], projs = [], gems = [], parts = [], blades = [], obstacles = [], fadeObjs = [], shocks = [], pickups = [], boyBlades = [], sonicRings = [];
+  const enemies = [], projs = [], gems = [], parts = [], blades = [], obstacles = [], fadeObjs = [], shocks = [], pickups = [], boyBlades = [], sonicRings = [], enemyOrbs = [];
   let boyUltG = null;
   let SNACKS = [], shockCursor = 0;
 
@@ -1506,6 +1512,7 @@
     MAT.eyeW = bas(0xffffff);
 
     MAT.projCore = bas(0xffe066);
+    MAT.orbCore = bas(0xff5a3c, { transparent: true, opacity: 0.95 });
     MAT.vcol = bas(0xffffff, { vertexColors: true });
     MAT.shockBase = bas(0xffffff, { transparent: true, opacity: 0.8, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide });
     MAT.energy = bas(0xffffff, { vertexColors: true });
@@ -1568,6 +1575,16 @@
       const m = new THREE.Mesh(GEO.sonic, MAT.sonic.clone());
       m.visible = false; m.renderOrder = 16; scene.add(m);
       sonicRings.push({ mesh: m, active: false, waiting: 0, x: 0, z: 0, r: 0, hit: false, life: 0 });
+    }
+
+    // 敌方弹幕池：Boss 大笑吐出的一圈红橙光弹（区别于玩家金色弹）
+    const ORB_MAX = 36;
+    for (let i = 0; i < ORB_MAX; i++) {
+      const g = new THREE.Group();
+      const core = new THREE.Mesh(GEO.projCore, MAT.orbCore);
+      const glow = glowSprite(0xff6a3c, 1.1, 0.9);
+      g.add(core); g.add(glow); g.visible = false; scene.add(g);
+      enemyOrbs.push({ mesh: g, core, glow, active: false, x: 0, z: 0, vx: 0, vz: 0, life: 0, hit: false });
     }
 
     // 道具池：磁铁 / 冰冻石（各自带辉光、光柱与地面光环）
@@ -3506,8 +3523,9 @@
       }
       toast('击败本关头目！回复 20 生命', true);
       SFX.elite();
-      // 胜利条件：击败 Boss 即通关，结算胜利
-      finishRun(true);
+      // 胜利结算延后到倒地消散动画播完（见 updateDeath），先让玩家看到倒地 + 地面震屏
+      e.wonOnDeath = true;
+      e.wonFired = false;
     } else {
       const y = e.kind === 'bat' ? 0.7 : e.r * 0.9 + 0.3;
       spawnBurst(e.x, y, e.z, e.kind === 'bat' ? '#ffb3d1' : (e.kind === 'brute' ? '#ffb07a' : '#ffe08a'), 6, 3.2, 0.34, 0.55);
@@ -3516,10 +3534,13 @@
       hitSfx();
     }
     // 进入死亡流程：先倒地，再缩小上浮 + 粒子消散，结束后由 updateDeath 移除
-    e.dying = { t: 0 };
+    e.dying = { t: 0, landed: false };
     e.gone = false;
     e.deadScale = e.baseScale;
     e.kbx = 0; e.kbz = 0;
+    if (e.warn) e.warn.visible = false;
+    const deadMouth = e.group && e.group.userData && e.group.userData.mouth;
+    if (deadMouth) deadMouth.visible = false;
   }
 
   // 死亡动画：倒地 → 缩小上浮 + 粒子消散（共享材质不改透明度，靠缩放/位移完成消散）
@@ -3532,15 +3553,26 @@
     const col = e.kind === 'bat' ? '#ffb3d1' : (e.kind === 'brute' ? '#ffb07a' : '#ffe08a');
     if (t < FALL) {
       const k = t / FALL, ease = 1 - Math.pow(1 - k, 3);
-      g.rotation.x = ease * 1.35;
+      const fallAng = e.boss ? 1.5 : 1.35;
+      const sink = e.boss ? 0.22 : 0.12;
+      g.rotation.x = ease * fallAng;
       g.rotation.z = 0;
-      g.position.y = 0.01 - ease * 0.12;
+      g.position.y = 0.01 - ease * sink;
       g.scale.setScalar(base * (1 - ease * 0.12));
     } else {
+      // 倒地落地瞬间：Boss 砸地扬尘 + 二次短促震屏（仅触发一次）
+      if (!e.dying.landed) {
+        e.dying.landed = true;
+        if (e.boss) {
+          camShake = Math.max(camShake, 0.5);
+          spawnBurst(e.x, 0.15, e.z, '#c9a87a', 20, 3.6, 0.5, 0.5, 1.4);
+          spawnBurst(e.x, 0.2, e.z, '#ffe0b0', 10, 2.4, 0.4, 0.4, 1.1);
+        }
+      }
       const k = Math.min(1, (t - FALL) / FADE), ease = 1 - Math.pow(1 - k, 2);
       g.scale.setScalar(Math.max(0, base * (1 - ease)));
-      g.position.y = 0.01 - 0.12 + ease * 0.55;
-      g.rotation.x = 1.35;
+      g.position.y = 0.01 - (e.boss ? 0.22 : 0.12) + ease * 0.55;
+      g.rotation.x = e.boss ? 1.5 : 1.35;
       if (Math.random() < dt * 14) spawnBurst(e.x, 0.7, e.z, col, 1, 1.6, 0.22, 0.34);
     }
     if (e.bar) e.bar.visible = false;
@@ -3548,6 +3580,7 @@
       scene.remove(e.group);
       if (e.bar) scene.remove(e.bar);
       e.gone = true;
+      if (e.boss && e.wonOnDeath && !e.wonFired) { e.wonFired = true; finishRun(true); }
     }
   }
 
@@ -3730,7 +3763,7 @@
       }
       s.mesh.position.set(s.x, 0.05, s.z);
       s.mesh.scale.setScalar(Math.max(0.01, s.r));
-      s.mesh.material.opacity = 0.5 * remain;
+      s.mesh.material.opacity = 0.32 * remain;
       // 命中判定：环带扫过玩家当前位置（每环只扣一次血）
       if (!s.hit) {
         const dx = P.x - s.x, dz = P.z - s.z, pd = Math.hypot(dx, dz);
@@ -3739,6 +3772,29 @@
           const canDodge = P.y >= BOSS_SONIC_JUMP;                 // 跳得够高
           if (!canDodge && P.rollT <= 0 && P.hurtCd <= 0) {
             hurtPlayer(BOSS_SONIC_DMG, null);
+            if (state !== 'playing') return;
+          }
+        }
+      }
+    }
+    // 敌方环形弹幕：红橙光弹直线飞出，跳跃/翻滚无敌可躲
+    for (let i = 0; i < enemyOrbs.length; i++) {
+      const o = enemyOrbs[i];
+      if (!o.active) continue;
+      o.x += o.vx * dt; o.z += o.vz * dt; o.life -= dt;
+      const out = o.life <= 0 || o.x * o.x + o.z * o.z > 11 * 11;
+      if (out) { o.active = false; o.mesh.visible = false; continue; }
+      o.mesh.position.set(o.x, BOSS_ORB_Y + Math.sin(o.life * 18) * 0.04, o.z);
+      o.core.rotation.y += dt * 9;
+      if (!o.hit) {
+        const dx = P.x - o.x, dz = P.z - o.z;
+        if (dx * dx + dz * dz < BOSS_ORB_R * BOSS_ORB_R) {
+          o.hit = true;
+          const canDodge = P.y >= BOSS_SONIC_JUMP;              // 跳得够高躲过
+          if (!canDodge && P.rollT <= 0 && P.hurtCd <= 0) {
+            hurtPlayer(BOSS_SONIC_DMG, null);
+            spawnBurst(o.x, BOSS_ORB_Y, o.z, '#ff8a5c', 4, 2.6, 0.22, 0.3);
+            o.active = false; o.mesh.visible = false;
             if (state !== 'playing') return;
           }
         }
@@ -3985,6 +4041,11 @@
 
     updateBlades(dt);
     updateProjectiles(dt);
+    // 死亡倒地 / 消散动画在升级弹窗等过渡状态下也继续播放，不被状态守卫截断
+    for (let di = 0; di < enemies.length; di++) {
+      const de = enemies[di];
+      if (de.dead) updateDeath(de, dt);
+    }
     if (state !== 'playing') return;
 
     updateSpawner(dt);
@@ -3998,7 +4059,7 @@
     if (state !== 'playing') return;
 
     // 胜利条件改为：击败本关 Boss 才通关；时间到不再自动判胜（Boss 在 BOSS_AT 登场，
-    // 击杀后的胜利结算在 killEnemy 的 boss 分支内调用 finishRun(true)）。
+    // 倒地消散动画播完后由 updateDeath 内触发 finishRun(true) 延迟结算）。
     applyPlayerAnim(dt);
   }
 
@@ -4009,7 +4070,7 @@
     // 移动
     for (let i = 0; i < enemies.length; i++) {
       const e = enemies[i];
-      if (e.dead) { updateDeath(e, dt); continue; }
+      if (e.dead) { continue; }
       e.spawnT = Math.min(1, e.spawnT + dt * 4.2);
       e.hitT = Math.max(0, e.hitT - dt * 6.5);
       e.orbCd = Math.max(0, e.orbCd - dt);
@@ -4080,9 +4141,10 @@
           SFX.laugh();
         }
       } else if (e.ai === 'laugh') {
-        // 大笑结束 → 向四周释放环形音波
+        // 大笑结束 → 一道淡环提示范围 + 一圈红橙弹幕
         if (e.aiT <= 0) {
           spawnSonicRing(e.x, e.z);
+          spawnBossOrbs(e.x, e.z);
           e.ai = 'recover'; e.aiT = BOSS_RECOVER;
           if (e.warn) e.warn.visible = false;
         }
@@ -4095,17 +4157,28 @@
       if (bl > maxR) { e.x *= maxR / bl; e.z *= maxR / bl; }
     }
 
-    // 从池里取一个音波环，在 Boss 脚下激活
+    // 从池里取一个音波环，在 Boss 脚下激活（仅作范围提示，危险弹幕见 spawnBossOrbs）
     function spawnSonicRing(x, z) {
-      const delays = [0, 0.13, 0.26];   // 三道声波错峰递进
-      let k = 0;
-      for (let i = 0; i < sonicRings.length && k < delays.length; i++) {
-        const s = sonicRings[i];
-        if (s.active || s.waiting > 0) continue;
-        s.active = false; s.waiting = delays[k];
-        s.x = x; s.z = z; s.r = 0; s.hit = false; s.life = 0;
-        s.mesh.visible = false;
-        k++;
+      const s = sonicRings.find(q => !q.active && q.waiting <= 0);
+      if (!s) return;
+      s.active = true; s.waiting = 0;
+      s.x = x; s.z = z; s.r = 0; s.hit = false; s.life = 0;
+      s.mesh.visible = true;
+    }
+
+    // 大笑后向四周均匀吐出一圈红橙光弹
+    function spawnBossOrbs(x, z) {
+      const base = Math.random() * Math.PI * 2;   // 随机起角，避免每圈弹道对齐
+      for (let i = 0; i < BOSS_ORB_COUNT; i++) {
+        const o = enemyOrbs.find(q => !q.active);
+        if (!o) break;
+        const a = base + (i / BOSS_ORB_COUNT) * Math.PI * 2;
+        o.active = true; o.x = x; o.z = z;
+        o.vx = Math.sin(a) * BOSS_ORB_SPEED;
+        o.vz = Math.cos(a) * BOSS_ORB_SPEED;
+        o.life = BOSS_ORB_LIFE; o.hit = false;
+        o.mesh.visible = true;
+        o.mesh.position.set(x, BOSS_ORB_Y, z);
       }
     }
 
@@ -4722,6 +4795,7 @@
     for (let i = 0; i < projs.length; i++) { projs[i].active = false; projs[i].mesh.visible = false; projs[i].hit.length = 0; }
     for (let i = 0; i < shocks.length; i++) { shocks[i].life = 0; shocks[i].mesh.visible = false; }
     for (let i = 0; i < sonicRings.length; i++) { sonicRings[i].active = false; sonicRings[i].waiting = 0; sonicRings[i].mesh.visible = false; }
+    for (let i = 0; i < enemyOrbs.length; i++) { enemyOrbs[i].active = false; enemyOrbs[i].mesh.visible = false; }
     for (let i = 0; i < gems.length; i++) { gems[i].active = false; gems[i].mesh.visible = false; }
     for (let i = 0; i < parts.length; i++) { parts[i].life = 0; parts[i].mesh.visible = false; }
     for (let i = 0; i < blades.length; i++) blades[i].g.visible = false;
@@ -5662,6 +5736,7 @@
     get modelId() { return modelId; }, get models() { return MODELS; }, get glbMode() { return glbMode; }, get modelHolders() { return modelHolders; },
     get boyBladeVis() { return boyBlades.map(b => b.g.visible); },
     get sonicRings() { return sonicRings; },
+    get enemyOrbs() { return enemyOrbs; },
     get blades() { return blades; },
     get boyBlades() { return boyBlades; },
     get playerRoot() { return playerRoot; }, get playerMesh() { return playerMesh; },
