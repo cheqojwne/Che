@@ -177,6 +177,7 @@
   .btn-row{display:flex;gap:10px;flex-wrap:wrap;justify-content:center;margin-top:4px}
   .best{font-size:12.5px;color:#8e97b8}
   .ver{font-size:11px;color:#69708f;margin-top:2px;letter-spacing:.5px}
+  .credit{font-size:10px;color:#565d7a;margin-top:3px;letter-spacing:.3px;opacity:.85}
   .stats{display:flex;gap:10px;justify-content:center;flex-wrap:wrap}
   .stats>div{
     background:rgba(255,255,255,.07);border:1px solid rgba(255,255,255,.15);
@@ -554,7 +555,7 @@
   const BEST_KEY = 'survival3d-best-v1';
   const MUTE_KEY = 'survival3d-mute';
   const MODEL_KEY = 'survival3d-model-v1';
-  const GAME_VER = 'v1.13';          // 发布新版本时改这里：菜单会显示，旧缓存页面也会自动检测更新
+  const GAME_VER = 'v1.14';          // 发布新版本时改这里：菜单会显示，旧缓存页面也会自动检测更新
 
   // 跳跃手感
   const GRAVITY = 26;            // 重力加速度
@@ -935,6 +936,63 @@
     for (const m of MODELS) {
       if (m.id !== modelId) decodeModel(m.id);
     }
+  }
+
+  // ---- Boss 专用外部 GLB（奶蛙, CC BY-NC 4.0, modified）：懒加载，失败回退程序化低模 ----
+  let bossGlbHolder = null;
+  let bossGlbPromise = null;
+  let bossGlbFailed = false;
+
+  function loadBossGlbTemplate() {
+    if (bossGlbHolder) return Promise.resolve(bossGlbHolder);
+    if (bossGlbFailed) return Promise.resolve(null);
+    if (bossGlbPromise) return bossGlbPromise;
+    bossGlbPromise = (async () => {
+      try {
+        await loadGLTF();
+        if (!gltfLoader) gltfLoader = new THREE.GLTFLoader();
+        const gltf = await new Promise((res, rej) => gltfLoader.load('models/boss.glb', res, undefined, rej));
+        const sc = gltf.scene;
+        sc.traverse((o) => {
+          if (!o.isMesh) return;
+          o.castShadow = true;
+          o.receiveShadow = false;
+          o.frustumCulled = false; // 蒙皮网格默认包围球按 bind pose 计算，位移时防误剔除
+          // 保留原始 PBR 材质（顶点色），避免强制转 Lambert 后暗部发死
+          if (Array.isArray(o.material)) o.material.forEach(m => { m.needsUpdate = true; });
+          else o.material.needsUpdate = true;
+        });
+        sc.updateMatrixWorld(true);
+        const box = new THREE.Box3().setFromObject(sc);
+        const size = box.getSize(new THREE.Vector3());
+        if (!(size.y > 0)) return null;
+        const k = 1.35 / size.y; // 与低模躯干局部身高对齐
+        const cx = (box.min.x + box.max.x) / 2, cz = (box.min.z + box.max.z) / 2;
+        sc.scale.setScalar(k);
+        sc.position.set(-cx * k, -box.min.y * k, -cz * k);
+        const holder = new THREE.Group();
+        holder.add(sc);
+        holder.userData.baseScale = new THREE.Vector3(1, 1, 1);
+        bossGlbHolder = holder;
+        return holder;
+      } catch (e) {
+        console.warn('Boss GLB load failed, fallback to low-poly', e);
+        bossGlbFailed = true;
+        return null;
+      }
+    })();
+    return bossGlbPromise;
+  }
+
+  // 把 GLB 模板挂到 Boss 图组；成功后清掉兜底低模，belly 受击钩子改挂整个模型
+  async function attachBossFigureGlb(group, fig) {
+    const tpl = await loadBossGlbTemplate();
+    if (!tpl || !fig.parent) return;
+    if (tpl.parent) tpl.parent.remove(tpl);
+    while (fig.children.length) fig.remove(fig.children[0]);
+    fig.add(tpl);
+    fig.userData.belly = tpl;
+    group.userData.belly = tpl;
   }
 
   function fail(msg) {
@@ -2527,10 +2585,10 @@
       [0.545, 0.98], [0.455, 1.16], [0.34, 1.32], [0.19, 1.42], [0.0, 1.46]
     ];
     const lathe = new THREE.LatheGeometry(prof.map(q => new THREE.Vector2(Math.max(0.0001, q[0]), q[1])), 20);
-    // Boss 专用：水滴梨形一体躯干（头顶收窄 → 下腹圆鼓 → 腿根收窄），贴合三视图轮廓
+    // Boss 专用：矮胖圆头梨形一体曲面（下腹最宽、头顶圆弧饱满），连续光滑无接缝
     const bossProf = [
-      [0.20, 0.30], [0.35, 0.44], [0.41, 0.66], [0.37, 0.92],
-      [0.28, 1.15], [0.22, 1.32], [0.12, 1.46], [0.001, 1.50]
+      [0.13, 0.26], [0.26, 0.38], [0.40, 0.50], [0.45, 0.64],
+      [0.41, 0.82], [0.35, 1.00], [0.30, 1.14], [0.21, 1.26], [0.001, 1.35]
     ];
     const bossLathe = new THREE.LatheGeometry(bossProf.map(q => new THREE.Vector2(Math.max(0.0001, q[0]), q[1])), 22);
     E = {
@@ -2566,6 +2624,21 @@
     }
   }
 
+  // Boss 专用眼：正圆、偏小、两眼间距宽，贴合参考正面比例
+  function bossEyes(g, rimMat, irisMat, x, y, z) {
+    for (const sx of [-1, 1]) {
+      const grp = new THREE.Group();
+      const rim = new THREE.Mesh(GEO.eyeRim, rimMat); rim.scale.set(1, 1, 0.5); grp.add(rim);
+      const iris = new THREE.Mesh(GEO.eyeIris, irisMat); iris.position.z = 0.03; iris.scale.set(1, 1, 0.5); grp.add(iris);
+      const pupil = new THREE.Mesh(GEO.eyePupil, MAT.pupil); pupil.position.set(0, 0, 0.055); pupil.scale.set(1, 1, 0.5); grp.add(pupil);
+      const hl = new THREE.Mesh(GEO.eyeHl, MAT.white); hl.position.set(-0.028, 0.03, 0.08); grp.add(hl);
+      grp.position.set(sx * x, y, z);
+      grp.rotation.y = sx * 0.05;
+      grp.scale.setScalar(0.56);
+      g.add(grp);
+    }
+  }
+
   function enemyLimbs(g, armMat, handMat, legMat, footMat, armR, footR) {
     for (const sx of [-1, 1]) {
       const arm = orb(g, armMat, sx * 0.60, 0.755, 0.05, 0.105, 0.22, 0.105);
@@ -2584,41 +2657,50 @@
     enemyLimbs(g, m.mSkin, m.mLimb, m.mLimb, m.mFoot);
   }
 
-  // 本关头目：严格对照黄色胖墩三视图——水滴梨形一体躯干（头身连续）+ 分开的双臂双腿，
-  // 正面米白大肚皮、绿眼黑瞳、细弧线微笑嘴，深灰拳头、浅褐脚掌，后背纯黄无角。
+  // 本关头目：对照黄色胖墩三视图——梨形一体曲面躯干，分开的双臂双腿，
+  // 正面米白扁椭圆肚皮、绿眼黑瞳、细弧线微笑嘴，深灰拳头、浅褐脚掌，后背纯黄无角。
   function makeBossFigure(g) {
     const A = getEnemyAssets(), m = A.mats;
 
-    // ----- 水滴梨形一体躯干（头顶收窄 → 下腹圆鼓 → 腿根收窄） -----
-    const body = new THREE.Mesh(A.geo.bossLathe, m.bSkin);
+    // ----- 梨形一体躯干（连续光滑，无分段接缝）；前后非对称：前腹略鼓、后背压平 -----
+    const bodyGeo = A.geo.bossLathe.clone();
+    {
+      const pos = bodyGeo.attributes.position;
+      for (let i = 0; i < pos.count; i++) {
+        const z = pos.getZ(i);
+        pos.setZ(i, z > 0 ? z * 1.12 : z * 0.86);
+      }
+      bodyGeo.computeVertexNormals();
+    }
+    const body = new THREE.Mesh(bodyGeo, m.bSkin);
     body.castShadow = true; g.add(body);
 
-    // ----- 两条分开的黄色细腿（加长）+ 浅褐脚掌（朝前） -----
+    // ----- 两条细长直腿，A 字外撇 + 浅褐扁脚掌（朝前） -----
     for (const sx of [-1, 1]) {
-      const leg = tube(g, m.bSkin, sx * 0.15, 0.16, 0, 0.085, 0.075, 0.32, 10);
-      leg.scale.z = 0.92;
-      orb(g, m.bFoot, sx * 0.15, 0.05, 0.07, 0.13, 0.07, 0.18);
+      const leg = tube(g, m.bSkin, sx * 0.24, 0.21, 0, 0.07, 0.06, 0.44, 10);
+      leg.rotation.z = -sx * 0.22;
+      orb(g, m.bFoot, sx * 0.28, 0.04, 0.06, 0.13, 0.06, 0.17);
     }
 
-    // ----- 米白大肚皮（正面椭圆，覆盖胸腹）；引用保存给受击 Q 弹动画 -----
-    const creamBelly = orb(g, m.bCream, 0, 0.68, 0.29, 0.29, 0.315, 0.135);
+    // ----- 米白扁横椭圆肚皮（贴在腹面）；引用保存给受击 Q 弹动画 -----
+    const creamBelly = orb(g, m.bCream, 0, 0.58, 0.34, 0.40, 0.22, 0.12);
     creamBelly.userData.baseScale = creamBelly.scale.clone();
     g.userData.belly = creamBelly;
 
-    // ----- 绿眼黑瞳（头部上半部） -----
-    enemyEyes(g, m.bRim, m.bIris, 0.11, 1.28, 0.20, 0.18, 0.78);
+    // ----- 绿眼黑瞳（正圆、宽眼距，贴合参考正面） -----
+    bossEyes(g, m.bRim, m.bIris, 0.13, 1.03, 0.34);
 
     // ----- 细弧线微笑嘴（两眼正下方） -----
-    const mouthGeo = tg(new THREE.TorusGeometry(0.065, 0.018, 6, 12, Math.PI));
+    const mouthGeo = tg(new THREE.TorusGeometry(0.06, 0.015, 6, 12, Math.PI));
     mouthGeo.rotateZ(Math.PI);
     const mouth = new THREE.Mesh(mouthGeo, m.bMouth);
-    mouth.position.set(0, 1.16, 0.22); g.add(mouth);
+    mouth.position.set(0, 0.94, 0.30); g.add(mouth);
 
-    // ----- 双臂：黄上臂贴身下垂 + 深灰拳头 -----
+    // ----- 双臂：细黄手臂斜下垂 + 深灰小拳头（低位） -----
     for (const sx of [-1, 1]) {
-      const arm = orb(g, m.bSkin, sx * 0.31, 0.86, 0.04, 0.085, 0.20, 0.085);
-      arm.rotation.z = -sx * 0.18;
-      orb(g, m.bHand, sx * 0.34, 0.62, 0.07, 0.12, 0.12, 0.12);
+      const arm = orb(g, m.bSkin, sx * 0.36, 0.86, 0.03, 0.075, 0.23, 0.075);
+      arm.rotation.z = -sx * 0.20;
+      orb(g, m.bHand, sx * 0.39, 0.46, 0.07, 0.11, 0.11, 0.11);
     }
   }
 
@@ -2680,7 +2762,7 @@
     const fig = new THREE.Group();
     if (look.fig === 'mascot') makeMascotFigure(fig);
     else if (look.fig === 'bunny') makeBunnyFigure(fig, variant);
-    else if (look.fig === 'boss') makeBossFigure(fig);
+    else if (look.fig === 'boss') { makeBossFigure(fig); attachBossFigureGlb(g, fig); }
     else makeFoxFigure(fig, kind === 'elite');
     fig.scale.setScalar(look.scale);
     g.add(fig);
@@ -3901,14 +3983,15 @@
         const pulse = windup ? 1 + Math.sin(worldTime * 20) * 0.035 : 1;
         e.group.scale.setScalar(S0 * pulse);
         // 白肚皮：平时轻微呼吸起伏；受击瞬间压扁横向鼓出，再 Q 弹回弹
-        if (e.belly) {
-          const b0 = e.belly.userData.baseScale;
+        const belly = e.group.userData.belly || e.belly;
+        if (belly) {
+          const b0 = belly.userData.baseScale;
           const breath = 1 + Math.sin(e.phase * 2) * 0.035;
           const s = e.hitT;
           const wob = Math.sin(worldTime * 26) * s * 0.08;
           const by = breath * (1 - s * 0.24) + wob;
           const bxz = breath * (1 + s * 0.16) - wob;
-          e.belly.scale.set(b0.x * bxz, b0.y * by, b0.z * bxz);
+          belly.scale.set(b0.x * bxz, b0.y * by, b0.z * bxz);
         }
         if (e.aura) { const k = 0.9 + Math.sin(worldTime * 4) * 0.12; e.aura.scale.set(3.4 * k, 3.4 * k, 1); }
         if (e.bar) {
@@ -4333,6 +4416,7 @@
         <div class="btn-row"><button class="btn" type="button" data-act="start">开始游戏</button></div>
         <div class="best">${bestLine()}</div>
         <div class="ver">版本 ${GAME_VER}</div>
+        <div class="credit">Boss 3D 模型：NaiwaFrog © lanlanyangyang222 · CC BY-NC 4.0（已修改 · 非商用）</div>
         <div class="ctrl-row">
           <span class="kbd-hint"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> / 方向键 移动</span>
           <span class="kbd-hint"><kbd>空格</kbd> 跳跃（连按跳更高）</span>
@@ -5389,6 +5473,8 @@
       fail('3D 场景初始化失败：' + (err && err.message ? err.message : err));
       return;
     }
+    // Boss 170 秒后才登场，进入游戏后后台懒加载其 GLB，不阻塞首屏
+    loadBossGlbTemplate();
     loadingEl.classList.add('hidden');
   }
   boot();
