@@ -479,6 +479,8 @@
           <span class="pill day" id="dayPill"><span id="dayName">清晨</span><b id="dayText">06:00</b></span>
           <span class="pill">等级<b id="lvlText">1</b></span>
           <span class="pill">击杀<b id="killText">0</b></span>
+          <span class="pill" id="bodyPill" hidden>体型<b id="bodyText">1.0</b></span>
+          <span class="pill" id="matsPill" hidden>材料<b id="matsText">0</b></span>
         </div>
         <div class="hud-btns">
           <button class="icon-btn" id="muteBtn" type="button" aria-label="音效开关" title="音效开关">
@@ -560,11 +562,14 @@
   const ARENA_R = 21.5;          // 荒原半径
   const PLAYER_R = 20.2;         // 玩家可活动半径
   const PLAYER_COL = 0.62;       // 玩家与障碍物的碰撞半径
+  // 第二关体型成长：起步 0.6 倍，每级 +6%，上限 1.6 倍；体型越大生命 / 攻击越高（护甲预留）
+  const BODY_START = 0.6, BODY_PER_LV = 0.06, BODY_MAX = 1.6;
+  const BODY_HP_PER_01 = 0.06, BODY_DMG_PER_01 = 0.05;
   const ELITE_AT = [60, 118, 170]; // 精英怪出现的秒数
   const BEST_KEY = 'survival3d-best-v1';
   const MUTE_KEY = 'survival3d-mute';
   const MODEL_KEY = 'survival3d-model-v1';
-  const GAME_VER = 'v1.21';          // 发布新版本时改这里：菜单会显示，旧缓存页面也会自动检测更新
+  const GAME_VER = 'v1.23';          // 发布新版本时改这里：菜单会显示，旧缓存页面也会自动检测更新
 
   // 跳跃手感
   const GRAVITY = 26;            // 重力加速度
@@ -589,6 +594,15 @@
   const MENU_DAY_LEN = 240;        // 主页待机时一整天现实秒数（慢慢转，能看到日落和夜雨）
   const NIGHT_START = 0.56;        // dayT 到达这里入夜（约 19:26），同时掷一次「今晚是否下雨」
   const NIGHT_END = 0.935;         // dayT 到这里天亮（约 04:26），雨随之停
+
+  // 第二关慢节奏昼夜生存：白天采集 + 温顺中立生物，夜晚才刷敌对怪
+  const L2_DAY_LEN = 240;          // 第二关一昼夜现实秒数（比第一关 180 慢，贴合慢节奏）
+  const L2_PEACE_MAX = 6;          // 白天场上中立温顺生物上限
+  const L2_NIGHT_MAX = 6;          // 夜晚场上敌对怪上限
+  const L2_NIGHT_EVERY = [6, 8];   // 夜晚敌对怪刷新间隔区间（秒）
+  const AGRO_TIME = 12;             // 中立生物被玩家攻击后反击持续秒数，超时脱战回游荡
+  const L2_RES_COUNT = 26;          // 第二关地图上散布的可采集资源点数量
+  const RES_XP = 1;                 // 每个采集物折算的经验值
   const RAIN_CHANCE = 0.65;        // 夜晚下雨概率
   const RAIN_UP = 3.5, RAIN_DOWN = 4.5;  // 雨势渐起 / 渐停的秒数
 
@@ -616,6 +630,7 @@
     slime: { hp: 18, speed: 3.3, dmg: 8, r: 0.52, xp: 1 },
     bat:   { hp: 11, speed: 5.3, dmg: 5, r: 0.42, xp: 1 },
     brute: { hp: 78, speed: 2.55, dmg: 13, r: 0.92, xp: 3 },
+    calf:  { hp: 16, speed: 1.5, dmg: 6, r: 0.5, xp: 1 },   // 第二关白天温顺中立生物：平时游荡不攻击，被打后反击
     elite: { hp: 230, speed: 3.0, dmg: 16, r: 1.75, xp: 8 },
     boss:  { hp: 6000, speed: 2.6, dmg: 34, r: 1.95, xp: 12 }
   };
@@ -679,6 +694,8 @@
   const hurtFx = $('hurtFx');
   const hpFill = $('hpFill'), hpText = $('hpText');
   const timeText = $('timeText'), lvlText = $('lvlText'), killText = $('killText');
+  const bodyPill = $('bodyPill'), bodyText = $('bodyText');
+  const matsPill = $('matsPill'), matsText = $('matsText');
   const dayPill = $('dayPill'), dayName = $('dayName'), dayText = $('dayText');
   const xpFill = $('xpFill'), xpText = $('xpText'), lvlChip = $('lvlChip');
   const pauseBtn = $('pauseBtn'), muteBtn = $('muteBtn'), jumpBtn = $('jumpBtn'), rollBtn = $('rollBtn');
@@ -700,12 +717,17 @@
   let glbMode = false;        // 当前主角是否使用 GLB 模型
   let GLOW_TEX;
   const GEO = {}, MAT = {};
-  const enemies = [], projs = [], gems = [], parts = [], blades = [], obstacles = [], fadeObjs = [], shocks = [], pickups = [], boyBlades = [], sonicRings = [], enemyOrbs = [];
+  const enemies = [], projs = [], gems = [], parts = [], blades = [], obstacles = [], fadeObjs = [], shocks = [], pickups = [], boyBlades = [], sonicRings = [], enemyOrbs = [], resources = [];
   let boyUltG = null;
   let SNACKS = [], shockCursor = 0;
 
   let state = 'loading';
   let elapsed = 0, kills = 0, spawnTimer = 0, eliteIdx = 0, bossSpawned = false;
+  let peaceTimer = 0, nightTimer = 0;   // 第二关：白天中立怪补刷计时 / 夜晚敌对怪刷新计时
+  let level = 1;                  // 1=人类讨伐奶蛙；2=重生为小奶蛙的开放关卡
+  let bodyScale = 1;              // 主角体型倍率（第二关随等级正增长）
+  let arenaR = PLAYER_R;          // 当前关卡活动半径（第二关放大为开放大地图）
+  let decoGroup = null, level2Group = null;   // 第一关摆件层 / 第二关大地图层
   let taken = {}, S = Object.assign({}, BASE_S);
   let currentCards = [];
   let camShake = 0, vignette = 0, aimX = 0, aimZ = 0;
@@ -727,7 +749,7 @@
     x: 0, z: 0, yaw: 0.5, hp: 100, hurtCd: 0, fireT: 0.3, walkPhase: 0, moveBlend: 0, kick: 0,
     dustT: 0, xp: 0, level: 1, xpNext: 5, pendingLv: 0, bladePhase: 0, lookX: 0, lookY: 0,
     blinkT: 0, blinkNext: 2.5, y: 0, vy: 0, jumpsUsed: 0, jumpPressAt: -9, landK: 0,
-    rollT: 0, rollCd: 0, rollDX: 0, rollDZ: 0, rollFxT: 0
+    rollT: 0, rollCd: 0, rollDX: 0, rollDZ: 0, rollFxT: 0, mats: 0
   };
   const ult = { cd: 0, cdMax: 0, active: 0, spin: 0, slam: null };   // 大招状态：冷却 / 少年双刀剩余秒数 / 少女砸地俯冲
   const keys = Object.create(null);
@@ -1711,6 +1733,23 @@
       g.add(mag); g.add(frz); g.visible = false; scene.add(g);
       pickups.push({ active: false, kind: 'magnet', mesh: g, mag, frz, x: 0, z: 0, t: 0, life: 0 });
     }
+    // 第二关采集物池：浆果(红)/草药(绿)/矿石(灰)，白天采集折算经验并累计材料
+    const RES_KINDS = [
+      { geo: GEO.ball,  mat: lam(0xe8564a), s: 0.16, y: 0.16 },
+      { geo: GEO.tuft,  mat: lam(0x6fc45a), s: 1.0,  y: 0.22 },
+      { geo: GEO.pebble,mat: lam(0x9a9aa8), s: 1.1,  y: 0.16 }
+    ];
+    for (let i = 0; i < L2_RES_COUNT; i++) {
+      const g = new THREE.Group();
+      const kindIdx = i % RES_KINDS.length;
+      const def = RES_KINDS[kindIdx];
+      const core = new THREE.Mesh(def.geo, def.mat);
+      core.scale.setScalar(def.s);
+      const glow = glowSprite(0xfff3c4, 0.9, 0.4);
+      g.add(core); g.add(glow);
+      g.visible = false; scene.add(g);
+      resources.push({ active: false, kind: kindIdx, mesh: g, core, glow, x: 0, z: 0, phase: Math.random() * 6.28, baseY: def.y });
+    }
     // 少年大招：环绕近战刃（数量随普攻投射数成长，最多 4 枚）
     boyUltG = new THREE.Group();
     for (let i = 0; i < 4; i++) {
@@ -1733,6 +1772,8 @@
   }
 
   function buildWorld() {
+    decoGroup = new THREE.Group(); scene.add(decoGroup);
+    level2Group = new THREE.Group(); level2Group.visible = false; scene.add(level2Group);
     // ---------- 天空穹顶（昼夜渐变 + 日月辉光 + 闪烁星点 + 晚霞 + 雨天厚云 + 闪电） ----------
     skyMat = new THREE.ShaderMaterial({
       side: THREE.BackSide, depthWrite: false, fog: false,
@@ -1800,23 +1841,23 @@
 
     // 岛缘辉光
     const shore = new THREE.Mesh(GEO.shoreRing, MAT.shore);
-    shore.position.y = -0.545; scene.add(shore);
+    shore.position.y = -0.545; decoGroup.add(shore);
     const shoreEdge = new THREE.Mesh(GEO.shoreEdge, MAT.shoreEdge);
-    shoreEdge.position.y = -0.535; scene.add(shoreEdge);
+    shoreEdge.position.y = -0.535; decoGroup.add(shoreEdge);
 
     // 荒原地面（带程序化草地贴图）+ 岛缘
     const ground = new THREE.Mesh(GEO.ground, MAT.ground);
     ground.receiveShadow = true;
-    scene.add(ground);
+    decoGroup.add(ground);
     const rim = new THREE.Mesh(GEO.rim, MAT.rim);
     rim.position.y = -0.55;
-    scene.add(rim);
+    decoGroup.add(rim);
 
     // 出生点符文圈（缓慢旋转的暖色法阵）
     runes = new THREE.Mesh(GEO.runePlane, MAT.rune);
     runes.position.y = 0.024;
     runes.renderOrder = 1;
-    scene.add(runes);
+    decoGroup.add(runes);
 
     // 出生点周围的碎石板
     for (let i = 0; i < 9; i++) {
@@ -1827,7 +1868,7 @@
       m.scale.set(sc * (0.8 + rnd() * 0.4), 1, sc);
       m.rotation.y = rnd() * 6.28;
       m.receiveShadow = true;
-      scene.add(m);
+      decoGroup.add(m);
     }
 
     // 障碍物布局：先登记断柱，再让岩石/松树随机落点避开已有碰撞体与场地边缘，
@@ -1870,7 +1911,7 @@
       m.scale.set(sc * (0.95 + rnd() * 0.3), sc * (0.56 + rnd() * 0.24), sc * (0.95 + rnd() * 0.3));
       m.rotation.set(rnd() * 0.3, rnd() * 6.28, rnd() * 0.3);
       m.castShadow = true; m.receiveShadow = true;
-      scene.add(m);
+      decoGroup.add(m);
       obstacles.push({ x: m.position.x, z: m.position.z, r: sc * ROCK_COL });
       placed.push({ x: m.position.x, z: m.position.z, r: sc * ROCK_COL });
       fadeObjs.push({ x: m.position.x, z: m.position.z, r: sc * 1.14, mats: [mat], op: 1, last: -1 });
@@ -1890,7 +1931,7 @@
       const c2 = new THREE.Mesh(GEO.cone2, mC2); c2.position.y = 2.85; c2.castShadow = true; g.add(c2);
       g.position.set(Math.cos(a) * rr, 0, Math.sin(a) * rr);
       g.scale.setScalar(sc); g.rotation.y = rnd() * 6.28;
-      scene.add(g);
+      decoGroup.add(g);
       obstacles.push({ x: g.position.x, z: g.position.z, r: 0.42 * sc });
       placed.push({ x: g.position.x, z: g.position.z, r: 0.42 * sc });
       fadeObjs.push({ x: g.position.x, z: g.position.z, r: sc * 1.05, mats: [mTrunk, mC1, mC2], op: 1, last: -1 });
@@ -1915,7 +1956,7 @@
       gl.position.y = ph * 1.2; g.add(gl);
       g.position.set(px, 0, pz);
       g.rotation.y = rnd() * 6.28;
-      scene.add(g);
+      decoGroup.add(g);
       obstacles.push({ x: px, z: pz, r: 0.55 * sc });
       fadeObjs.push({ x: px, z: pz, r: 0.98 * sc, mats: [mBody, mTop], op: 1, last: -1 });
     }
@@ -1947,7 +1988,7 @@
         g.add(beam);
       }
       g.position.set(Math.cos(a) * r, 0, Math.sin(a) * r);
-      scene.add(g);
+      decoGroup.add(g);
     }
 
     // 草丛
@@ -1958,7 +1999,7 @@
       m.position.set(Math.cos(a) * r, 0.22 * sc, Math.sin(a) * r);
       m.scale.set(sc, sc, sc);
       m.rotation.set((rnd() - 0.5) * 0.22, rnd() * 3, (rnd() - 0.5) * 0.22);
-      scene.add(m);
+      decoGroup.add(m);
     }
 
     // 发光蘑菇丛（每丛 2 朵，大朵带柔光）
@@ -1983,7 +2024,7 @@
       }
       g.position.set(Math.cos(a) * r, 0, Math.sin(a) * r);
       g.rotation.y = rnd() * 6.28;
-      scene.add(g);
+      decoGroup.add(g);
     }
 
     // 小花（纯装饰，给场地添点颜色）
@@ -1997,7 +2038,7 @@
       head.position.y = 0.19; head.scale.set(1.25, 0.85, 1.25); g.add(head);
       g.position.set(Math.cos(a) * r, 0, Math.sin(a) * r);
       g.scale.setScalar(sc);
-      scene.add(g);
+      decoGroup.add(g);
     }
 
     // 小石子
@@ -2008,7 +2049,7 @@
       m.position.set(Math.cos(a) * r, 0.05 * sc, Math.sin(a) * r);
       m.scale.set(sc * 1.2, sc * 0.55, sc);
       m.rotation.y = rnd() * 6.28;
-      scene.add(m);
+      decoGroup.add(m);
     }
 
     // 萤火虫
@@ -2043,6 +2084,84 @@
     scene.add(motes);
 
     buildRainFX();
+  }
+
+  // 第二关：重生为小奶蛙的开放大地图（伪无限：大平地 + 多群系随机铺放 + 外圈远山剪影 + 远雾遮边界）
+  function buildLevel2Deco() {
+    if (!level2Group) return;
+    level2Group.clear();
+    const R2 = 50;
+
+    // 大平地地面（复用草地贴图）
+    const mkGround = new THREE.Mesh(new THREE.CircleGeometry(R2, 48).rotateX(-Math.PI / 2), MAT.ground);
+    mkGround.receiveShadow = true;
+    level2Group.add(mkGround);
+
+    // 群系色块：森林绿 / 丛林绿 / 土地黄，半透明贴地区分
+    const patches = [
+      { x: -14, z: -10, r: 17, col: 0x4c8a3f },
+      { x: 15, z: -8, r: 15, col: 0x5da34a },
+      { x: 4, z: 16, r: 14, col: 0x9c8a55 }
+    ];
+    for (const p of patches) {
+      const pm = new THREE.Mesh(new THREE.CircleGeometry(p.r, 24).rotateX(-Math.PI / 2),
+        new THREE.MeshBasicMaterial({ color: p.col, transparent: true, opacity: 0.32, depthWrite: false }));
+      pm.position.set(p.x, 0.012, p.z);
+      level2Group.add(pm);
+    }
+
+    // 水塘（静态半透明，柔和不流动）
+    for (let i = 0; i < 4; i++) {
+      const a = rnd() * 6.283, rr = 10 + rnd() * 22;
+      const pw = new THREE.Mesh(new THREE.CircleGeometry(2.4 + rnd() * 2.4, 20).rotateX(-Math.PI / 2),
+        new THREE.MeshBasicMaterial({ color: 0x5fc6c9, transparent: true, opacity: 0.5, depthWrite: false }));
+      pw.position.set(Math.cos(a) * rr, 0.02, Math.sin(a) * rr);
+      level2Group.add(pw);
+    }
+
+    // 松树（森林群系）
+    const pine = (sc) => {
+      const g = new THREE.Group();
+      const t = new THREE.Mesh(GEO.trunk, MAT.trunk); t.position.y = 0.75; g.add(t);
+      const c1 = new THREE.Mesh(GEO.cone1, MAT.pine[0]); c1.position.y = 1.9; g.add(c1);
+      const c2 = new THREE.Mesh(GEO.cone2, MAT.pine[1]); c2.position.y = 2.85; g.add(c2);
+      g.scale.setScalar(sc);
+      return g;
+    };
+    for (let i = 0; i < 34; i++) {
+      const a = rnd() * 6.283, rr = 8 + rnd() * 32, sc = 0.9 + rnd() * 0.6;
+      const g = pine(sc); g.position.set(Math.cos(a) * rr, 0, Math.sin(a) * rr); g.rotation.y = rnd() * 6.283;
+      level2Group.add(g);
+    }
+    // 小树锥（丛林群系）
+    for (let i = 0; i < 30; i++) {
+      const a = rnd() * 6.283, rr = 8 + rnd() * 32, sc = 0.7 + rnd() * 0.5;
+      const c = new THREE.Mesh(GEO.cone1, MAT.pine[i % 2]);
+      c.position.set(Math.cos(a) * rr, 0.7 * sc, Math.sin(a) * rr); c.scale.setScalar(sc);
+      level2Group.add(c);
+    }
+    // 草簇
+    for (let i = 0; i < 60; i++) {
+      const a = rnd() * 6.283, rr = 3 + rnd() * 40, sc = 0.6 + rnd() * 0.9;
+      const m = new THREE.Mesh(GEO.tuft, MAT.tuft[i % 3]);
+      m.position.set(Math.cos(a) * rr, 0.22 * sc, Math.sin(a) * rr); m.scale.set(sc, sc, sc);
+      level2Group.add(m);
+    }
+    // 小石子
+    for (let i = 0; i < 20; i++) {
+      const a = rnd() * 6.283, rr = 4 + rnd() * 38, sc = 0.5 + rnd() * 0.8;
+      const m = new THREE.Mesh(GEO.pebble, MAT.pebble[i % 2]);
+      m.position.set(Math.cos(a) * rr, 0.05 * sc, Math.sin(a) * rr); m.scale.set(sc * 1.2, sc * 0.55, sc);
+      level2Group.add(m);
+    }
+    // 外圈远山剪影（被远雾吞掉，营造无边无际观感）
+    for (let i = 0; i < 22; i++) {
+      const a = i / 22 * 6.283, rr = 46 + rnd() * 4, h = 12 + rnd() * 9;
+      const m = new THREE.Mesh(GEO.cone1, new THREE.MeshBasicMaterial({ color: 0x5b4a7a }));
+      m.position.set(Math.cos(a) * rr, h * 0.28, Math.sin(a) * rr);
+      m.scale.set(h * 0.7, h, h * 0.7);
+      level2Group.add(m);
+    }
   }
 
   // ======================================================================
@@ -2761,6 +2880,19 @@
     scene.add(playerMesh);
   }
 
+  // 第二关主角：复用奶蛙几何造型（小奶蛙）；补空骨架 Group 保证动画遍历不报错
+  function buildFrogModel() {
+    glbMode = false;
+    makeBossFigure(playerRoot);
+    legL = new THREE.Group(); legR = new THREE.Group();
+    armL = new THREE.Group(); armR = new THREE.Group();
+    legL.position.set(-0.2, 0.28, 0); legR.position.set(0.2, 0.28, 0);
+    armL.position.set(-0.36, 0.86, 0); armR.position.set(0.36, 0.86, 0);
+    armL.userData.restZ = -0.2; armR.userData.restZ = 0.2;
+    playerRoot.add(legL); playerRoot.add(legR); playerRoot.add(armL); playerRoot.add(armR);
+    playerEars.length = 0; playerTail = null;
+  }
+
   // ======================================================================
   //  怪物 3D 模型
   // ======================================================================
@@ -2770,6 +2902,7 @@
   const ENEMY_LOOK = {
     slime: { fig: 'mascot', scale: 0.62, color: '#ffe08a' },
     bat:   { fig: 'bunny',  scale: 0.55, color: '#ffb3d1' },
+    calf:  { fig: 'bunny',  scale: 0.58, peace: true },   // 中立温顺兔：柔和浅绿配色
     brute: { fig: 'fox',    scale: 0.80, color: '#ffb07a' },
     elite: { fig: 'fox',    scale: 0.80, color: '#ff86c0' },
     boss:  { fig: 'boss',   scale: 3.05, color: '#ffcf2e' }
@@ -2796,6 +2929,9 @@
         mRim: lam(0x24391a), mIris: lam(0x71c43c, { emissive: 0x16300d }),
         bFur: lam(0xffa8c8), bFurB: lam(0xffc4dc), bCream: lam(0xfff2e2), bLimb: lam(0xe982ad), bLimbB: lam(0xef9cc0), bFoot: lam(0xc9628e),
         bRim: lam(0x3a2a3c), bIris: lam(0x7b6cf6, { emissive: 0x241a52 }),
+        // 中立温顺兔（calf）柔和浅绿配色，与敌对粉色兔区分
+        pFur: lam(0xbfe3a8), pCream: lam(0xf3f7e8), pLimb: lam(0x9cc78a), pFoot: lam(0x86b374),
+        pRim: lam(0x2e3a24), pIris: lam(0x6fc45a, { emissive: 0x16300d }),
         fFur: lam(0xf27c3e), fDark: lam(0xc45a28), fCream: lam(0xfff1dc), fLimb: lam(0x8a4a2a), fFoot: lam(0x5e3320),
         fEarIn: lam(0xffd9b8), fRim: lam(0x3a2418), fIris: lam(0xffc94a, { emissive: 0x4a2e00 }), nose: bas(0x33201a),
         eFur: lam(0xe0537f), eDark: lam(0xa8325c), eCream: lam(0xffe6ef), eLimb: lam(0x7d2c49), eFoot: lam(0x591d36),
@@ -2902,23 +3038,27 @@
     }
   }
 
-  function makeBunnyFigure(g, variant) {
+  function makeBunnyFigure(g, variant, pm) {
     const A = getEnemyAssets(), m = A.mats;
-    const fur = variant ? m.bFurB : m.bFur;
-    const limb = variant ? m.bLimbB : m.bLimb;
+    const fur = pm ? pm.fur : (variant ? m.bFurB : m.bFur);
+    const limb = pm ? pm.limb : (variant ? m.bLimbB : m.bLimb);
+    const cream = pm ? pm.cream : m.bCream;
+    const foot = pm ? pm.foot : m.bFoot;
+    const rim = pm ? pm.rim : m.bRim;
+    const iris = pm ? pm.iris : m.bIris;
     const body = new THREE.Mesh(A.geo.lathe, fur); body.castShadow = true; g.add(body);
-    orb(g, m.bCream, 0, 0.74, 0.39, 0.37, 0.43, 0.24);
-    enemyEyes(g, m.bRim, m.bIris);
+    orb(g, cream, 0, 0.74, 0.39, 0.37, 0.43, 0.24);
+    enemyEyes(g, rim, iris);
     // 长耳朵
     for (const sx of [-1, 1]) {
       const outer = orb(g, fur, sx * 0.235, 1.74, -0.025, 0.125, 0.40, 0.085);
       outer.rotation.z = -sx * 0.2;
-      const inner = orb(g, m.bCream, sx * 0.263, 1.75, 0.035, 0.066, 0.30, 0.045);
+      const inner = orb(g, cream, sx * 0.263, 1.75, 0.035, 0.066, 0.30, 0.045);
       inner.rotation.z = -sx * 0.2;
     }
     // 圆尾巴
-    orb(g, m.bCream, 0, 0.52, -0.56, 0.2, 0.19, 0.2);
-    enemyLimbs(g, fur, limb, fur, m.bFoot);
+    orb(g, cream, 0, 0.52, -0.56, 0.2, 0.19, 0.2);
+    enemyLimbs(g, fur, limb, fur, foot);
   }
 
   function makeFoxFigure(g, elite) {
@@ -2959,7 +3099,11 @@
     const look = ENEMY_LOOK[kind] || ENEMY_LOOK.slime;
     const fig = new THREE.Group();
     if (look.fig === 'mascot') makeMascotFigure(fig);
-    else if (look.fig === 'bunny') makeBunnyFigure(fig, variant);
+    else if (look.fig === 'bunny') {
+      const A = getEnemyAssets();
+      const pm = look.peace ? { fur: A.mats.pFur, cream: A.mats.pCream, limb: A.mats.pLimb, foot: A.mats.pFoot, rim: A.mats.pRim, iris: A.mats.pIris } : null;
+      makeBunnyFigure(fig, variant, pm);
+    }
     else if (look.fig === 'boss') { makeBossFigure(fig); attachBossFigureGlb(g, fig); }
     else makeFoxFigure(fig, kind === 'elite');
     fig.scale.setScalar(look.scale);
@@ -3069,7 +3213,8 @@
       baseScale: elite ? 1.9 : 1, belly: group.userData.belly || null,
       wingR: group.userData.wingR || null, wingL: group.userData.wingL || null,
       aura: group.userData.aura || null, bar: null, barFill: null,
-      ai: 'chase', aiT: 0, dashX: 0, dashZ: 0, warn: group.userData.warnRing || null, attackAlt: false
+      ai: 'chase', aiT: 0, dashX: 0, dashZ: 0, warn: group.userData.warnRing || null, attackAlt: false,
+      neutral: kind === 'calf', agroT: 0, wanderA: Math.random() * 6.28, wanderT: Math.random() * 3
     };
     if (elite || boss) {
       e.bar = makeEliteBar(boss ? 0xff2626 : 0xff3030);
@@ -3082,7 +3227,34 @@
     return e;
   }
 
+  function isNightNow() { return dayT >= NIGHT_START && dayT < NIGHT_END; }
+
+  function updateLevel2Spawner(dt) {
+    const night = isNightNow();
+    const peace = enemies.filter(q => !q.dead && q.neutral);
+    const hostile = enemies.filter(q => !q.dead && !q.neutral);
+    if (night) {
+      // 夜晚：刷敌对怪压迫玩家；不补中立
+      nightTimer -= dt;
+      if (hostile.length < L2_NIGHT_MAX && nightTimer <= 0) {
+        nightTimer = L2_NIGHT_EVERY[0] + Math.random() * (L2_NIGHT_EVERY[1] - L2_NIGHT_EVERY[0]);
+        const r = Math.random();
+        const kind = r < 0.45 ? 'slime' : (r < 0.8 ? 'bat' : 'brute');
+        spawnEnemy(kind);
+      }
+    } else {
+      // 白天：只缓慢补温顺中立生物；不主动刷敌对
+      peaceTimer -= dt;
+      if (peace.length < L2_PEACE_MAX && peaceTimer <= 0) {
+        peaceTimer = 2 + Math.random() * 2;
+        spawnEnemy('calf');
+      }
+    }
+  }
+
   function updateSpawner(dt) {
+    // 第二关开放生存：昼夜分流刷怪（白天温顺中立 + 采集，夜晚敌对）
+    if (level === 2) { updateLevel2Spawner(dt); return; }
     // 精英怪
     if (eliteIdx < ELITE_AT.length && elapsed >= ELITE_AT[eliteIdx]) {
       eliteIdx++;
@@ -3091,8 +3263,8 @@
       camShake = Math.max(camShake, 0.45);
       SFX.elite();
     }
-    // 本关头目：三分钟左右登场
-    if (!bossSpawned && elapsed >= BOSS_AT) {
+    // 本关头目：三分钟左右登场（仅第一关；第二关为开放成长关卡，不出剧情 Boss）
+    if (level === 1 && !bossSpawned && elapsed >= BOSS_AT) {
       bossSpawned = true;
       spawnEnemy('boss', 10.4);
       toast('黄色巨蛙 · 奶蛙逼近！', true);
@@ -3322,7 +3494,7 @@
     // 落点：怪物背后（远离玩家的一侧）
     let bx = e.x + ux * (e.r + 0.72), bz = e.z + uz * (e.r + 0.72);
     const br = Math.hypot(bx, bz);
-    if (br > PLAYER_R) { bx *= PLAYER_R / br; bz *= PLAYER_R / br; }
+    if (br > arenaR) { bx *= arenaR / br; bz *= arenaR / br; }
     P.x = bx; P.z = bz; clampPlayer();
     P.y = 0; P.vy = 0; P.jumpsUsed = 0; P.landK = 0.7;
     P.yaw = Math.atan2(e.x - P.x, e.z - P.z);
@@ -3372,7 +3544,7 @@
       if (sc > bestScore) { bestScore = sc; tx = c.x; tz = c.z; }
     }
     // 落点限制在场地内并避开障碍
-    const tr = Math.hypot(tx, tz), maxR = PLAYER_R - 0.5;
+    const tr = Math.hypot(tx, tz), maxR = arenaR - 0.5;
     if (tr > maxR) { tx *= maxR / tr; tz *= maxR / tr; }
     const tmp = { x: tx, z: tz };
     pushOut(tmp, PLAYER_COL + 0.15);
@@ -3495,7 +3667,7 @@
         const a = Math.random() * Math.PI * 2;
         const r = 4.5 + Math.random() * 6.5;
         x = P.x + Math.cos(a) * r; z = P.z + Math.sin(a) * r;
-        const l = Math.hypot(x, z), mr = PLAYER_R - 1.2;
+        const l = Math.hypot(x, z), mr = arenaR - 1.2;
         if (l > mr) { x *= mr / l; z *= mr / l; }
         ok = Math.hypot(x - P.x, z - P.z) > 3.0;
         if (ok) for (let j = 0; j < obstacles.length; j++) {
@@ -3508,7 +3680,7 @@
         }
       }
       if (!ok) {
-        const a = Math.random() * Math.PI * 2, mr = PLAYER_R - 2;
+        const a = Math.random() * Math.PI * 2, mr = arenaR - 2;
         x = P.x + Math.cos(a) * 6; z = P.z + Math.sin(a) * 6;
         const l = Math.hypot(x, z);
         if (l > mr) { x *= mr / l; z *= mr / l; }
@@ -3516,7 +3688,7 @@
     } else if (force) {
       const tmp = { x, z };
       pushOut(tmp, 0.8);
-      const l = Math.hypot(tmp.x, tmp.z), mr = PLAYER_R - 0.5;
+      const l = Math.hypot(tmp.x, tmp.z), mr = arenaR - 0.5;
       if (l > mr) { tmp.x *= mr / l; tmp.z *= mr / l; }
       x = tmp.x; z = tmp.z;
     }
@@ -3590,10 +3762,44 @@
     }
   }
 
+  // 第二关：在大地图上散布可采集资源点（浆果/草药/矿石）
+  function scatterResources() {
+    for (const r of resources) { r.active = false; r.mesh.visible = false; }
+    const R = arenaR - 6;
+    for (const r of resources) {
+      const a = Math.random() * 6.28;
+      const rr = 6 + Math.random() * Math.max(4, R - 6);
+      r.x = Math.sin(a) * rr; r.z = Math.cos(a) * rr;
+      r.active = true;
+      r.mesh.visible = true;
+      r.mesh.position.set(r.x, r.baseY, r.z);
+    }
+  }
+
+  function collectResource(r) {
+    r.active = false; r.mesh.visible = false;
+    P.mats++;                                   // 累计材料数（后续做武器/防装用）
+    gainXp(RES_XP);                             // 折算经验喂体型成长
+    const col = r.kind === 0 ? '#ff7a6b' : (r.kind === 1 ? '#8fe87a' : '#c2c2d0');
+    spawnBurst(r.x, 0.7, r.z, col, 8, 2.6, 0.3, 0.45);
+  }
+
+  function updateResources(dt) {
+    for (const r of resources) {
+      if (!r.active) continue;
+      r.phase += dt;
+      r.mesh.position.y = r.baseY + Math.sin(r.phase * 2.2) * 0.08;
+      r.mesh.rotation.y += dt * 1.4;
+      const dx = P.x - r.x, dz = P.z - r.z;
+      if (dx * dx + dz * dz < 1.3 * 1.3) collectResource(r);
+    }
+  }
+
   function hitEnemy(e, dmg, crit, vx, vz, kbPower) {
     if (e.dead) return;
     e.hp -= dmg;
     e.hitT = 1;
+    if (e.neutral) e.agroT = AGRO_TIME;   // 温顺生物被玩家攻击后激怒，反击一段时间
     const sp = Math.hypot(vx, vz) || 1;
     const baseKb = (e.elite || e.boss) ? 0.6 : (e.kind === 'brute' ? 1.2 : 2.6);
     const kb = kbPower == null ? baseKb : kbPower;
@@ -3926,7 +4132,7 @@
     for (let it = 0; it < 3; it++) {
       pushOut(P, PLAYER_COL);
       const r = Math.hypot(P.x, P.z);
-      if (r > PLAYER_R) { P.x *= PLAYER_R / r; P.z *= PLAYER_R / r; }
+      if (r > arenaR) { P.x *= arenaR / r; P.z *= arenaR / r; }
     }
   }
   function pushOut(o, radius) {
@@ -4057,7 +4263,7 @@
 
   function updatePlaying(dt) {
     elapsed += dt;
-    dayT += dt / DAY_LEN; if (dayT >= 1) dayT -= 1;   // 一局 = 一昼夜
+    dayT += dt / (level === 2 ? L2_DAY_LEN : DAY_LEN); if (dayT >= 1) dayT -= 1;   // 一局 = 一昼夜（第二关节奏更慢）
     P.hurtCd = Math.max(0, P.hurtCd - dt);
     P.rollCd = Math.max(0, P.rollCd - dt);
     P.fireT -= dt;
@@ -4164,6 +4370,9 @@
     updatePickups(dt);
     if (state !== 'playing') return;
 
+    updateResources(dt);
+    if (state !== 'playing') return;
+
     // 胜利条件改为：击败本关 Boss 才通关；时间到不再自动判胜（Boss 在 BOSS_AT 登场，
     // 倒地消散动画播完后由 updateDeath 内触发 finishRun(true) 延迟结算）。
     applyPlayerAnim(dt);
@@ -4202,7 +4411,35 @@
         continue;
       }
       const contact = e.r + 0.58;
-      if (d > contact) {
+      const l2Peace = level === 2 && !isNightNow();
+      if (e.neutral) {
+        // 温顺中立：未激怒时慢速游荡、主动避开玩家；被打后反击追击，超时脱战
+        if (e.agroT > 0) {
+          e.agroT = Math.max(0, e.agroT - dt);
+          if (d > contact) {
+            const sp = e.speed * 1.25;
+            const step = Math.min(d - contact, sp * dt);
+            e.x += nx * step; e.z += nz * step;
+            pushOut(e, e.r * 0.55);
+          }
+        } else {
+          e.wanderT -= dt;
+          if (e.wanderT <= 0) { e.wanderA = Math.random() * 6.28; e.wanderT = 2 + Math.random() * 3; }
+          if (d < 5) e.wanderA = Math.atan2(-dx, -dz);
+          const sp = e.speed * 0.5;
+          e.x += Math.sin(e.wanderA) * sp * dt;
+          e.z += Math.cos(e.wanderA) * sp * dt;
+          pushOut(e, e.r * 0.55);
+        }
+      } else if (l2Peace) {
+        // 第二关白天：残留敌对怪停驻慢游荡，不主动追击玩家
+        e.wanderT -= dt;
+        if (e.wanderT <= 0) { e.wanderA = Math.random() * 6.28; e.wanderT = 3 + Math.random() * 4; }
+        const sp = e.speed * 0.3;
+        e.x += Math.sin(e.wanderA) * sp * dt;
+        e.z += Math.cos(e.wanderA) * sp * dt;
+        pushOut(e, e.r * 0.55);
+      } else if (d > contact) {
         const sp = e.speed * (1 + Math.sin(worldTime * 2.2 + e.wob) * 0.05);
         const step = Math.min(d - contact, sp * dt);
         e.x += nx * step; e.z += nz * step;
@@ -4313,6 +4550,8 @@
         const e = enemies[i];
         if (e.dead) continue;          // 倒地消散中的怪物不再造成接触伤害
         if (e.frozen > 0) continue;   // 被冻结的怪物无法造成接触伤害
+        if (e.neutral && e.agroT <= 0) continue;   // 温顺中立生物未激怒时不接触伤人
+        if (level === 2 && !isNightNow() && !e.neutral) continue;   // 第二关白天敌对怪不接触伤人
         // 跳得够高可以越过怪物：普通怪约 0.62 米即可，精英/头目要双击强化跳才能越过
         if (P.y > ((e.elite || e.boss) ? 1.9 : 0.62)) continue;
         const dx = P.x - e.x, dz = P.z - e.z, rr = e.r + 0.62;
@@ -4425,6 +4664,15 @@
   // ======================================================================
   //  经验 / 升级
   // ======================================================================
+  // 体型倍率 → 生命 / 攻击换算（第二关；第一关保持基准）
+  function applyBodyScale() {
+    if (level !== 2) return;
+    const over = Math.max(0, bodyScale - BODY_START);
+    S.maxHp = Math.round(BASE_S.maxHp * (1 + over / 0.1 * BODY_HP_PER_01));
+    S.dmg = Math.round(BASE_S.dmg * (1 + over / 0.1 * BODY_DMG_PER_01) * 100) / 100;
+    if (P.hp > S.maxHp) P.hp = S.maxHp;
+  }
+
   function gainXp(v) {
     P.xp += v * S.xpMul;
     let leveled = false;
@@ -4435,7 +4683,13 @@
       P.pendingLv++;
       leveled = true;
     }
-    if (leveled && state === 'playing') openLevelUp();
+    if (leveled) {
+      if (level === 2) {
+        bodyScale = Math.min(BODY_MAX, BODY_START + (P.level - 1) * BODY_PER_LV);
+        applyBodyScale();
+      }
+      if (state === 'playing') openLevelUp();
+    }
   }
 
   function drawCards() {
@@ -4564,9 +4818,9 @@
     const stretch = ay > 0.02 ? clamp(P.vy * 0.02, -0.09, 0.14) : 0;
     const sq = P.landK * P.landK;
     playerRoot.scale.set(
-      1 + k * 0.03 + sq * 0.1 - stretch * 0.5,
-      1 - k * 0.035 - sq * 0.14 + stretch,
-      1 + k * 0.03 + sq * 0.1 - stretch * 0.5
+      bodyScale * (1 + k * 0.03 + sq * 0.1 - stretch * 0.5),
+      bodyScale * (1 - k * 0.035 - sq * 0.14 + stretch),
+      bodyScale * (1 + k * 0.03 + sq * 0.1 - stretch * 0.5)
     );
     if (rolling) {
       // 前滚翻：绕横轴滚一周，团身压扁并略抬离地面
@@ -4576,7 +4830,7 @@
       playerRoot.rotation.y = 0;
       playerRoot.rotation.x = rt * Math.PI * 2;
       playerRoot.position.y = 0.14 + rollSq * 0.06;
-      playerRoot.scale.set(1.12, 0.7 - rollSq * 0.05, 1.12);
+      playerRoot.scale.set(bodyScale * 1.12, bodyScale * (0.7 - rollSq * 0.05), bodyScale * 1.12);
     }
   }
 
@@ -4596,9 +4850,9 @@
     const stretch = ay > 0.02 ? clamp(P.vy * 0.022, -0.1, 0.15) : 0;
     const sq = P.landK * P.landK;
     playerRoot.scale.set(
-      1 + k * 0.045 + sq * 0.13 - stretch * 0.55,
-      1 - k * 0.05 - sq * 0.18 + stretch,
-      1 + k * 0.045 + sq * 0.13 - stretch * 0.55
+      bodyScale * (1 + k * 0.045 + sq * 0.13 - stretch * 0.55),
+      bodyScale * (1 - k * 0.05 - sq * 0.18 + stretch),
+      bodyScale * (1 + k * 0.045 + sq * 0.13 - stretch * 0.55)
     );
     const azL = armL.userData.restZ !== undefined ? armL.userData.restZ : -0.24;
     const azR = armR.userData.restZ !== undefined ? armR.userData.restZ : 0.24;
@@ -4625,7 +4879,7 @@
       playerRoot.rotation.z = 0;
       playerRoot.rotation.x = rt * Math.PI * 2;
       playerRoot.position.y = 0.14 + rollSq * 0.06;
-      playerRoot.scale.set(1.12, 0.7 - rollSq * 0.05, 1.12);
+      playerRoot.scale.set(bodyScale * 1.12, bodyScale * (0.7 - rollSq * 0.05), bodyScale * 1.12);
       legL.rotation.x = -0.85; legR.rotation.x = -0.65;
       armL.rotation.x = -1.15; armR.rotation.x = -1.15;
       armL.rotation.z = azL - 0.3; armR.rotation.z = azR + 0.3;
@@ -4860,7 +5114,8 @@
         ${isBest ? '<span class="newbest">新纪录！</span>' : ''}
         <div class="best">${best ? (best.won ? `最佳：通关 ${fmt(best.time)} · 击杀 ${best.kills || 0}` : `最佳：存活 ${fmt(best.time)} · 击杀 ${best.kills || 0}`) : ''}</div>
         <div class="btn-row">
-          <button class="btn" type="button" data-act="restart">再来一局</button>
+          ${won && level === 1 ? '<button class="btn" type="button" data-act="level2">进入第二关 · 重生为奶蛙</button>' : ''}
+          <button class="btn${won && level === 1 ? ' ghost' : ''}" type="button" data-act="restart">再来一局</button>
           <button class="btn ghost" type="button" data-act="menu">返回菜单</button>
         </div>
       </div>`);
@@ -4876,7 +5131,8 @@
     taken = {};
     P.x = 0; P.z = 0; P.yaw = 0.5; P.hp = S.maxHp; P.hurtCd = 0; P.fireT = 0.25;
     P.walkPhase = 0; P.moveBlend = 0; P.kick = 0; P.dustT = 0;
-    P.xp = 0; P.level = 1; P.xpNext = 5; P.pendingLv = 0; P.bladePhase = 0;
+    P.xp = 0; P.level = 1; P.xpNext = 5; P.pendingLv = 0; P.bladePhase = 0; P.mats = 0;
+    peaceTimer = 0; nightTimer = 0;
     P.lookX = 0; P.lookY = 0; P.blinkT = 0; P.blinkNext = 2.5;
     P.y = 0; P.vy = 0; P.jumpsUsed = 0; P.jumpPressAt = -9; P.landK = 0;
     P.rollT = 0; P.rollCd = 0; P.rollDX = 0; P.rollDZ = 0; P.rollFxT = 0;
@@ -4904,6 +5160,7 @@
     for (let i = 0; i < sonicRings.length; i++) { sonicRings[i].active = false; sonicRings[i].waiting = 0; sonicRings[i].mesh.visible = false; }
     for (let i = 0; i < enemyOrbs.length; i++) { enemyOrbs[i].active = false; enemyOrbs[i].mesh.visible = false; }
     for (let i = 0; i < gems.length; i++) { gems[i].active = false; gems[i].mesh.visible = false; }
+    for (let i = 0; i < resources.length; i++) { resources[i].active = false; resources[i].mesh.visible = false; }
     for (let i = 0; i < parts.length; i++) { parts[i].life = 0; parts[i].mesh.visible = false; }
     for (let i = 0; i < blades.length; i++) blades[i].g.visible = false;
     gemCursor = 0; partCursor = 0;
@@ -4923,6 +5180,12 @@
     if (!ready) return;
     SFX.unlock();
     SFX.preloadLaugh();
+    level = 1;
+    bodyScale = 1;
+    arenaR = PLAYER_R;
+    if (level2Group) level2Group.visible = false;
+    if (decoGroup) decoGroup.visible = true;
+    setPlayerModel(modelId);
     resetRun();
     overlay.classList.add('hidden');
     releaseFocus();
@@ -4931,8 +5194,33 @@
     last = performance.now();
   }
 
+  // 第二关：重生为小奶蛙，从出生点重新开始（基础刷怪 / 经验 / 体型成长闭环）
+  function startLevel2() {
+    if (!ready) return;
+    SFX.unlock();
+    level = 2;
+    bodyScale = BODY_START;
+    arenaR = 50;
+    if (decoGroup) decoGroup.visible = false;
+    buildLevel2Deco();
+    if (level2Group) level2Group.visible = true;
+    disposePlayerParts();
+    buildFrogModel();
+    resetRun();
+    applyBodyScale();
+    scatterResources();
+    overlay.classList.add('hidden');
+    releaseFocus();
+    setState('playing');
+    for (let i = 0; i < 2; i++) spawnEnemy('calf', 9);
+    last = performance.now();
+  }
+
   function backToMenu() {
     resetRun();
+    arenaR = PLAYER_R;
+    if (level2Group) level2Group.visible = false;
+    if (decoGroup) decoGroup.visible = true;
     setState('menu');
     showMenu();
   }
@@ -4954,6 +5242,18 @@
 
   function finishRun(won) {
     if (state !== 'playing' && state !== 'levelup') return;
+    if (!won && level === 2) {
+      // 第二关失败：回到第二关起点重开，不回第一关、不弹结算
+      bodyScale = BODY_START;
+      resetRun();
+      applyBodyScale();
+      scatterResources();
+      setState('playing');
+      for (let i = 0; i < 2; i++) spawnEnemy('calf', 9);
+      toast('倒下了……在起点重生', true);
+      last = performance.now();
+      return;
+    }
     cardsOverlay.classList.add('hidden');
     setState(won ? 'won' : 'lost');
     const rec = { won, time: +elapsed.toFixed(1), kills, level: P.level };
@@ -4992,6 +5292,13 @@
     if (dClock !== hudCache.dC) { dayText.textContent = dClock; hudCache.dC = dClock; }
     if (P.level !== hudCache.lv) { lvlText.textContent = P.level; lvlChip.textContent = 'Lv.' + P.level; hudCache.lv = P.level; }
     if (kills !== hudCache.k) { killText.textContent = kills; hudCache.k = kills; }
+    bodyPill.hidden = level !== 2;
+    if (level === 2) {
+      const bt = bodyScale.toFixed(1);
+      if (bt !== hudCache.body) { bodyText.textContent = bt + 'x'; hudCache.body = bt; }
+    }
+    matsPill.hidden = level !== 2;
+    if (level === 2 && P.mats !== hudCache.mats) { matsText.textContent = P.mats; hudCache.mats = P.mats; }
     const xpW = Math.round(clamp(P.xp / P.xpNext, 0, 1) * 100);
     if (xpW !== hudCache.xp) { xpFill.style.width = xpW + '%'; hudCache.xp = xpW; }
     const xpT = `${Math.floor(P.xp)} / ${P.xpNext}`;
@@ -5105,6 +5412,9 @@
         SFX.unlock();
         tryFullscreenLandscape();
         startGame();
+      } else if (act === 'level2') {
+        SFX.unlock();
+        startLevel2();
       } else if (act === 'resume') resumeGame();
       else if (act === 'menu') backToMenu();
     });
@@ -5666,8 +5976,9 @@
     if (scene && scene.fog) {
       scene.fog.color.copy(PAL.fog).lerp(_wA.setHex(STORM.fog), rain * 0.75);
       if (flash > 0.002) { _wB.setHex(0x8fa8ff).multiplyScalar(flash * 0.18); scene.fog.color.add(_wB); }
-      scene.fog.near = lerp(16, 23, dayl) * (1 - rain * 0.2);
-      scene.fog.far = lerp(40, 52, dayl) * (1 - rain * 0.3);
+      const fogNearK = level === 2 ? 1.7 : 1, fogFarK = level === 2 ? 1.5 : 1;
+      scene.fog.near = lerp(16, 23, dayl) * (1 - rain * 0.2) * fogNearK;
+      scene.fog.far = lerp(40, 52, dayl) * (1 - rain * 0.3) * fogFarK;
     }
     // 4) 地面 / 水面染色
     if (MAT.ground) MAT.ground.color.copy(PAL.grd).multiplyScalar(1 - rain * 0.18);
@@ -5828,7 +6139,13 @@
   // 调试 / 自动测试用钩子（正常游玩不受影响）
   window.__SURV = {
     get state() { return state; }, get P() { return P; }, get S() { return S; },
+    get level() { return level; }, get arenaR() { return arenaR; },
+    get decoVisible() { return decoGroup ? decoGroup.visible : true; },
+    get l2Visible() { return level2Group ? level2Group.visible : false; },
+    get l2Count() { return level2Group ? level2Group.children.length : 0; },
     get enemies() { return enemies; }, get projs() { return projs; }, get gems() { return gems; },
+    get resources() { return resources; }, get mats() { return P.mats; },
+    get isNight() { return isNightNow(); },
     get elapsed() { return elapsed; }, get kills() { return kills; }, get taken() { return taken; },
     start: startGame, menu: backToMenu, pick: pickCard, finish: finishRun, jump: doJump, roll: doRoll, setModel: setPlayerModel, hit: hitEnemy,
     get boss() { return enemies.find(e => e.boss) || null; },
