@@ -555,7 +555,7 @@
   const BEST_KEY = 'survival3d-best-v1';
   const MUTE_KEY = 'survival3d-mute';
   const MODEL_KEY = 'survival3d-model-v1';
-  const GAME_VER = 'v1.15';          // 发布新版本时改这里：菜单会显示，旧缓存页面也会自动检测更新
+  const GAME_VER = 'v1.16';          // 发布新版本时改这里：菜单会显示，旧缓存页面也会自动检测更新
 
   // 跳跃手感
   const GRAVITY = 26;            // 重力加速度
@@ -608,7 +608,7 @@
     bat:   { hp: 11, speed: 5.3, dmg: 5, r: 0.42, xp: 1 },
     brute: { hp: 78, speed: 2.55, dmg: 13, r: 0.92, xp: 3 },
     elite: { hp: 230, speed: 3.0, dmg: 16, r: 1.75, xp: 8 },
-    boss:  { hp: 2200, speed: 2.6, dmg: 20, r: 1.62, xp: 12 }
+    boss:  { hp: 6000, speed: 2.6, dmg: 34, r: 1.95, xp: 12 }
   };
 
   // 本关头目：170 秒（约三分钟）登场；翻滚（躲避）手感
@@ -620,6 +620,13 @@
   const BOSS_DASH = 0.55;         // Boss 冲刺冲撞时长（秒）
   const BOSS_DASH_SPEED = 13.0;    // Boss 冲刺速度
   const BOSS_RECOVER = 1.2;       // 冲撞后停顿（秒）
+  // 第二套攻击：捧腹大笑 → 环形音波（可跳跃躲避）
+  const BOSS_LAUGH_WARN = 0.6;    // 大笑前停下红色预警时长
+  const BOSS_LAUGH = 1.5;         // 捧腹大笑动作 + 音频时长
+  const BOSS_SONIC_R = 9.5;        // 音波最大扩散半径
+  const BOSS_SONIC_SPEED = 7.5;    // 音波扩散速度（单位/秒）
+  const BOSS_SONIC_DMG = 30;       // 音波命中伤害
+  const BOSS_SONIC_JUMP = 0.95;   // 玩家离地超过此高度可躲过贴地音波
 
   const UPGRADES = [
     { id: 'dmg', name: '能量增幅', tag: '攻击', max: 5, desc: '所有攻击伤害 +25%', apply() { S.dmg *= 1.25; } },
@@ -678,7 +685,7 @@
   let glbMode = false;        // 当前主角是否使用 GLB 模型
   let GLOW_TEX;
   const GEO = {}, MAT = {};
-  const enemies = [], projs = [], gems = [], parts = [], blades = [], obstacles = [], fadeObjs = [], shocks = [], pickups = [], boyBlades = [];
+  const enemies = [], projs = [], gems = [], parts = [], blades = [], obstacles = [], fadeObjs = [], shocks = [], pickups = [], boyBlades = [], sonicRings = [];
   let boyUltG = null;
   let SNACKS = [], shockCursor = 0;
 
@@ -756,6 +763,30 @@
         o.start(t); o.stop(t + dur + 0.03);
       } catch (e) {}
     }
+    // ---- Boss 捧腹大笑音频（懒加载解码 models/laugh.mp3，缓存缓冲）----
+    let laughBuf = null, laughLoading = false;
+    function ensureLaughBuf() {
+      if (laughBuf || laughLoading) return;
+      laughLoading = true;
+      fetch('models/laugh.mp3').then(r => r.arrayBuffer()).then(ab => {
+        const c = ac();
+        if (!c) { laughLoading = false; return; }
+        return c.decodeAudioData(ab).then(buf => { laughBuf = buf; laughLoading = false; });
+      }).catch(() => { laughLoading = false; });
+    }
+    function playLaugh() {
+      if (muted) return;
+      const c = ac(); if (!c || !laughBuf) return;
+      try {
+        const src = c.createBufferSource(); src.buffer = laughBuf;
+        const g = c.createGain();
+        g.gain.setValueAtTime(0.0001, c.currentTime);
+        g.gain.linearRampToValueAtTime(0.5, c.currentTime + 0.06);
+        g.gain.gain.exponentialRampToValueAtTime(0.0001, c.currentTime + laughBuf.duration);
+        src.connect(g); g.connect(c.destination);
+        src.start();
+      } catch (e) {}
+    }
     // ---- 雨声环境音（白噪声 → 滤波 → 循环淡入淡出）与雷声 ----
     let noiseBuf = null, rainSrc = null, rainGain = null, lastRainV = 0;
     function makeNoise(c) {
@@ -826,6 +857,7 @@
       land() { tone(150, 85, 0.08, 'sine', 0.04, 0); },
       select() { tone(660, 990, 0.1, 'triangle', 0.05, 0); },
       slash() { tone(1150, 260, 0.09, 'sawtooth', 0.028, 0); },
+      laugh() { ensureLaughBuf(); playLaugh(); },
       ultBoy() { tone(300, 960, 0.18, 'sawtooth', 0.05, 0); tone(880, 1760, 0.22, 'triangle', 0.055, 0.05); tone(1320, 2640, 0.2, 'sine', 0.035, 0.1); },
       kick() { tone(190, 70, 0.15, 'square', 0.06, 0); tone(920, 320, 0.09, 'triangle', 0.045, 0.01); },
       slam() { tone(130, 38, 0.42, 'sawtooth', 0.09, 0); tone(320, 80, 0.3, 'square', 0.05, 0.02); tone(900, 180, 0.2, 'triangle', 0.04, 0); },
@@ -1252,6 +1284,17 @@
     return mergeColored(parts);
   }
 
+  // 天赋常驻环绕刃：扁平十字四角飞镖（水平悬浮旋转，与竖直能量晶核明显区分）
+  function buildDartGeo() {
+    return mergeColored([
+      { geo: new THREE.BoxGeometry(0.62, 0.045, 0.09), color: 0xffe9a8 },
+      { geo: new THREE.BoxGeometry(0.09, 0.045, 0.62), color: 0xffe9a8 },
+      { geo: new THREE.BoxGeometry(0.34, 0.05, 0.05), color: 0xffffff, rot: [0, 0.785, 0] },
+      { geo: new THREE.BoxGeometry(0.34, 0.05, 0.05), color: 0xffffff, rot: [0, -0.785, 0] },
+      { geo: new THREE.OctahedronGeometry(0.11, 0), color: 0xffffff }
+    ]);
+  }
+
   // 道具「磁铁」：红白马蹄形磁铁（U 形环 + 两条直臂 + 银色磁极）
   function buildMagnetGeo() {
     const R = 0.24, tube = 0.085, parts = [];
@@ -1388,7 +1431,7 @@
       big:   makeCrystalGeo(0.205, 0.50, 0xfffbe6, 0xffd15a, 0xff9238, 0xc2531c)
     };
     GEO.energyHalo = new THREE.TorusGeometry(0.31, 0.026, 6, 24).rotateX(Math.PI / 2);
-    GEO.blade = new THREE.OctahedronGeometry(0.2, 0);
+    GEO.blade = buildDartGeo();
     GEO.barBg = new THREE.PlaneGeometry(1.98, 0.2);
     GEO.barFill = new THREE.PlaneGeometry(1.8, 0.12).translate(0.9, 0, 0);
 
@@ -1442,7 +1485,7 @@
     MAT.shockBase = bas(0xffffff, { transparent: true, opacity: 0.8, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide });
     MAT.energy = bas(0xffffff, { vertexColors: true });
     MAT.energyHalo = bas(0xffe08a, { transparent: true, opacity: 0.85, blending: THREE.AdditiveBlending, depthWrite: false });
-    MAT.blade = bas(0x9ff5ff);
+    MAT.blade = bas(0xffffff, { vertexColors: true });
     MAT.blobShadow = new THREE.MeshBasicMaterial({ color: 0x0a0a1e, transparent: true, opacity: 0.26, depthWrite: false });
 
     // 粒子池
@@ -1480,8 +1523,8 @@
     // 环绕光刃
     for (let i = 0; i < MAX_BLADES; i++) {
       const g = new THREE.Group();
-      const m = new THREE.Mesh(GEO.blade, MAT.blade); m.scale.set(0.9, 1.7, 0.9);
-      const gl = glowSprite(0x6fe6ff, 1.35, 0.8);
+      const m = new THREE.Mesh(GEO.blade, MAT.blade);
+      const gl = glowSprite(0xffd98a, 1.15, 0.6);
       g.add(m); g.add(gl); g.visible = false; scene.add(g);
       blades.push({ g, spin: m, glow: gl });
     }
@@ -1491,6 +1534,15 @@
       const m = new THREE.Mesh(GEO.shock, MAT.shockBase.clone());
       m.visible = false; scene.add(m);
       shocks.push({ mesh: m, life: 0, max: 0.34, r: 2 });
+    }
+
+    // Boss 环形音波池：捧腹大笑后向四周扩散的贴地波纹（跳起可躲）
+    GEO.sonic = new THREE.RingGeometry(0.86, 1.0, 40).rotateX(-Math.PI / 2);
+    MAT.sonic = bas(0xff7a3c, { transparent: true, opacity: 0.55, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide });
+    for (let i = 0; i < 3; i++) {
+      const m = new THREE.Mesh(GEO.sonic, MAT.sonic.clone());
+      m.visible = false; m.renderOrder = 16; scene.add(m);
+      sonicRings.push({ mesh: m, active: false, x: 0, z: 0, r: 0, hit: false, life: 0 });
     }
 
     // 道具池：磁铁 / 冰冻石（各自带辉光、光柱与地面光环）
@@ -1517,8 +1569,8 @@
     boyUltG = new THREE.Group();
     for (let i = 0; i < 4; i++) {
       const b = new THREE.Group();
-      const m = new THREE.Mesh(GEO.boomerang, MAT.vcol); m.scale.setScalar(1.55);
-      const gl = glowSprite(0x8fe8ff, 2.0, 0.7);
+      const m = new THREE.Mesh(GEO.boomerang, MAT.vcol); m.scale.setScalar(1.4);
+      const gl = glowSprite(0x8fe8ff, 1.05, 0.38);
       b.add(m); b.add(gl);
       boyUltG.add(b); boyBlades.push({ g: b, mesh: m, glow: gl });
     }
@@ -2574,7 +2626,7 @@
     bat:   { fig: 'bunny',  scale: 0.55, color: '#ffb3d1' },
     brute: { fig: 'fox',    scale: 0.80, color: '#ffb07a' },
     elite: { fig: 'fox',    scale: 0.80, color: '#ff86c0' },
-    boss:  { fig: 'boss',   scale: 2.5, color: '#ffcf2e' }
+    boss:  { fig: 'boss',   scale: 3.05, color: '#ffcf2e' }
   };
 
   let E = null;
@@ -2779,7 +2831,7 @@
       g.add(aura);
       g.userData.aura = aura;
       const warn = new THREE.Mesh(
-        new THREE.CircleGeometry(1.55, 28).rotateX(-Math.PI / 2),
+        new THREE.CircleGeometry(2.25, 28).rotateX(-Math.PI / 2),
         new THREE.MeshBasicMaterial({ color: 0xff3b30, transparent: true, opacity: 0.38, depthWrite: false, depthTest: false })
       );
       warn.position.y = 0.03; warn.renderOrder = 18; warn.visible = false;
@@ -2854,7 +2906,7 @@
       baseScale: elite ? 1.9 : 1, belly: group.userData.belly || null,
       wingR: group.userData.wingR || null, wingL: group.userData.wingL || null,
       aura: group.userData.aura || null, bar: null, barFill: null,
-      ai: 'chase', aiT: 0, dashX: 0, dashZ: 0, warn: group.userData.warnRing || null
+      ai: 'chase', aiT: 0, dashX: 0, dashZ: 0, warn: group.userData.warnRing || null, attackAlt: false
     };
     if (elite || boss) {
       e.bar = makeEliteBar(boss ? 0xff2626 : 0xff3030);
@@ -3248,7 +3300,7 @@
         bl.g.position.set(bx, P.y + 0.95 + (i ? -0.1 : 0.1) + Math.sin(ult.spin * 2 + i) * 0.08, bz);
         bl.mesh.rotation.set(0.3, -a * 1.5, 0.25 + Math.sin(ult.spin * 3 + i) * 0.2);
         const pl = 1 + Math.sin(ult.spin * 4 + i) * 0.12;
-        bl.glow.scale.set(2.0 * pl, 2.0 * pl, 1);
+        bl.glow.scale.set(1.05 * pl, 1.05 * pl, 1);
       }
     }
     // 少女：俯冲砸地
@@ -3468,9 +3520,9 @@
       const a = P.bladePhase + i * Math.PI * 2 / n;
       const bx = P.x + Math.sin(a) * 2.05, bz = P.z + Math.cos(a) * 2.05;
       b.g.position.set(bx, 0.95 + Math.sin(worldTime * 4 + i * 1.7) * 0.12, bz);
-      b.spin.rotation.y += dt * 5; b.spin.rotation.x += dt * 2.2;
+      b.spin.rotation.y += dt * 5; b.spin.rotation.x = 0.18; b.spin.rotation.z = 0;
       const pulse = 1 + Math.sin(worldTime * 6 + i) * 0.1;
-      b.glow.scale.set(1.35 * pulse, 1.35 * pulse, 1);
+      b.glow.scale.set(1.15 * pulse, 1.15 * pulse, 1);
       for (let j = 0; j < enemies.length; j++) {
         const e = enemies[j]; if (e.dead || e.orbCd > 0) continue;
         const dx = e.x - bx, dz = e.z - bz, rr = e.r + 0.72;
@@ -3617,6 +3669,31 @@
       const sc = sh.r * (0.3 + 0.7 * k);
       sh.mesh.scale.set(sc, 1, sc);
       sh.mesh.material.opacity = 0.75 * (1 - k);
+    }
+
+    // Boss 环形音波：向外扩散，贴地；跳起高于阈值或翻滚无敌可躲避
+    for (let i = 0; i < sonicRings.length; i++) {
+      const s = sonicRings[i];
+      if (!s.active) continue;
+      s.r += BOSS_SONIC_SPEED * dt;
+      const remain = 1 - s.r / BOSS_SONIC_R;
+      if (s.r >= BOSS_SONIC_R || remain <= 0) {
+        s.active = false; s.mesh.visible = false; continue;
+      }
+      s.mesh.scale.setScalar(Math.max(0.01, s.r));
+      s.mesh.material.opacity = 0.55 * remain;
+      // 命中判定：环带扫过玩家当前位置（每环只扣一次血）
+      if (!s.hit) {
+        const dx = P.x - s.x, dz = P.z - s.z, pd = Math.hypot(dx, dz);
+        if (Math.abs(pd - s.r) < 0.62) {
+          s.hit = true;
+          const canDodge = P.y >= BOSS_SONIC_JUMP;                 // 跳得够高
+          if (!canDodge && P.rollT <= 0 && P.hurtCd <= 0) {
+            hurtPlayer(BOSS_SONIC_DMG, null);
+            if (state !== 'playing') return;
+          }
+        }
+      }
     }
     // 冰冻石全屏霜蓝提示
     if (freezeFlash > 0) freezeFlash = Math.max(0, freezeFlash - dt * 2.4);
@@ -3917,7 +3994,7 @@
       }
     }
 
-    // 本关头目 AI：逼近 → 0.5 秒红色预警 → 高速冲撞 → 停顿
+    // 本关头目 AI：逼近 → 交替使用「高速冲撞」与「捧腹大笑环形音波」
     function updateBossAI(e, dt, nx, nz, d) {
       e.aiT -= dt;
       if (e.ai === 'chase') {
@@ -3925,10 +4002,16 @@
         const step = Math.min(d - contact, e.speed * dt);
         e.x += nx * step; e.z += nz * step;
         pushOut(e, e.r * 0.55);
-        if (d < 11 && d > 2.8 && e.aiT <= 0) {
-          e.ai = 'windup'; e.aiT = BOSS_WINDUP;
-          e.dashX = nx; e.dashZ = nz;
-          if (e.warn) e.warn.visible = true;
+        if (d < 11 && d > 2.6 && e.aiT <= 0) {
+          e.attackAlt = !e.attackAlt;   // 冲撞与音波交替
+          if (e.attackAlt) {
+            e.ai = 'windup'; e.aiT = BOSS_WINDUP;
+            e.dashX = nx; e.dashZ = nz;
+            if (e.warn) e.warn.visible = true;
+          } else {
+            e.ai = 'laughWarn'; e.aiT = BOSS_LAUGH_WARN;
+            if (e.warn) e.warn.visible = true;
+          }
         }
       } else if (e.ai === 'windup') {
         if (e.aiT <= 0) {
@@ -3941,6 +4024,19 @@
         e.z += e.dashZ * BOSS_DASH_SPEED * dt;
         pushOut(e, e.r * 0.55);
         if (e.aiT <= 0) { e.ai = 'recover'; e.aiT = BOSS_RECOVER; }
+      } else if (e.ai === 'laughWarn') {
+        // 停下红色预警，随后开始捧腹大笑
+        if (e.aiT <= 0) {
+          e.ai = 'laugh'; e.aiT = BOSS_LAUGH;
+          SFX.laugh();
+        }
+      } else if (e.ai === 'laugh') {
+        // 大笑结束 → 向四周释放环形音波
+        if (e.aiT <= 0) {
+          spawnSonicRing(e.x, e.z);
+          e.ai = 'recover'; e.aiT = BOSS_RECOVER;
+          if (e.warn) e.warn.visible = false;
+        }
       } else if (e.ai === 'recover') {
         if (e.aiT <= 0) { e.ai = 'chase'; e.aiT = 1.2 + Math.random() * 0.8; }
       }
@@ -3948,6 +4044,19 @@
       const bl = Math.hypot(e.x, e.z);
       const maxR = ARENA_R - 1.0;
       if (bl > maxR) { e.x *= maxR / bl; e.z *= maxR / bl; }
+    }
+
+    // 从池里取一个音波环，在 Boss 脚下激活
+    function spawnSonicRing(x, z) {
+      for (let i = 0; i < sonicRings.length; i++) {
+        const s = sonicRings[i];
+        if (s.active) continue;
+        s.active = true; s.x = x; s.z = z; s.r = 0; s.hit = false; s.life = 0;
+        s.mesh.visible = true;
+        s.mesh.position.set(x, 0.05, z);
+        s.mesh.scale.setScalar(0.01);
+        return;
+      }
     }
 
     // 软分离，避免叠成一团
@@ -4011,29 +4120,34 @@
         e.group.rotation.set(0.07 * Math.cos(e.phase), face, 0);
         e.group.scale.set(S0 * (1.06 - b * 0.08), S0 * (0.9 + b * 0.2), S0 * (1.06 - b * 0.08));
       } else if (e.kind === 'boss') {
-        // 本关头目：沉重迈步；预警时原地蓄力脉冲，冲撞时前倾
+        // 本关头目：沉重迈步行走；冲撞前倾；大笑时后仰捧腹、快速抖动
         e.phase += adt * 3.2;
         const b = Math.abs(Math.sin(e.phase));
         const windup = e.ai === 'windup', dashing = e.ai === 'dash';
-        e.group.position.set(e.x, b * 0.12 * e.baseScale, e.z);
-        e.group.rotation.set(dashing ? 0.18 : 0, face, windup ? Math.sin(worldTime * 26) * 0.05 : Math.sin(e.phase) * 0.05);
-        const pulse = windup ? 1 + Math.sin(worldTime * 20) * 0.035 : 1;
+        const laughing = e.ai === 'laugh' || e.ai === 'laughWarn';
+        const bob = laughing ? Math.abs(Math.sin(worldTime * 18)) * 0.05 : b * 0.16 * e.baseScale;
+        e.group.position.set(e.x, bob, e.z);
+        const pitch = dashing ? 0.30 : (laughing ? -0.16 : 0.04);
+        const roll = laughing ? Math.sin(worldTime * 30) * 0.06 : Math.sin(e.phase) * 0.05;
+        e.group.rotation.set(pitch, face, roll);
+        const pulse = windup ? 1 + Math.sin(worldTime * 20) * 0.035
+          : laughing ? 1 + Math.sin(worldTime * 16) * 0.03 : 1;
         e.group.scale.setScalar(S0 * pulse);
-        // 白肚皮：平时轻微呼吸起伏；受击瞬间压扁横向鼓出，再 Q 弹回弹
+        // 白肚皮：平时呼吸起伏；大笑时鼓胀；受击瞬间压扁横向鼓出，再 Q 弹回弹
         const belly = e.group.userData.belly || e.belly;
         if (belly) {
           const b0 = belly.userData.baseScale;
-          const breath = 1 + Math.sin(e.phase * 2) * 0.035;
+          const breath = (1 + Math.sin(e.phase * 2) * 0.035) * (laughing ? 1.14 : 1);
           const s = e.hitT;
           const wob = Math.sin(worldTime * 26) * s * 0.08;
           const by = breath * (1 - s * 0.24) + wob;
           const bxz = breath * (1 + s * 0.16) - wob;
           belly.scale.set(b0.x * bxz, b0.y * by, b0.z * bxz);
         }
-        if (e.aura) { const k = 0.9 + Math.sin(worldTime * 4) * 0.12; e.aura.scale.set(3.4 * k, 3.4 * k, 1); }
+        if (e.aura) { const k = 0.9 + Math.sin(worldTime * 4) * 0.12; e.aura.scale.set(3.9 * k, 3.9 * k, 1); }
         if (e.bar) {
           e.bar.visible = true;
-          e.bar.position.set(e.x, 4.15 + Math.sin(worldTime * 2) * 0.08, e.z);
+          e.bar.position.set(e.x, 5.1 + Math.sin(worldTime * 2) * 0.08, e.z);
           e.bar.quaternion.copy(camera.quaternion);
           const hpR = Math.max(0, e.hp / e.maxHp);
           e.barFill.scale.x = Math.max(0.001, hpR);
@@ -4535,6 +4649,7 @@
     enemies.length = 0;
     for (let i = 0; i < projs.length; i++) { projs[i].active = false; projs[i].mesh.visible = false; projs[i].hit.length = 0; }
     for (let i = 0; i < shocks.length; i++) { shocks[i].life = 0; shocks[i].mesh.visible = false; }
+    for (let i = 0; i < sonicRings.length; i++) { sonicRings[i].active = false; sonicRings[i].mesh.visible = false; }
     for (let i = 0; i < gems.length; i++) { gems[i].active = false; gems[i].mesh.visible = false; }
     for (let i = 0; i < parts.length; i++) { parts[i].life = 0; parts[i].mesh.visible = false; }
     for (let i = 0; i < blades.length; i++) blades[i].g.visible = false;
@@ -5473,6 +5588,9 @@
     spawn: (kind, r) => spawnEnemy(kind, r), drop: (x, z, val, big) => dropGem(x, z, val, big), get enemyLook() { return ENEMY_LOOK; },
     get modelId() { return modelId; }, get models() { return MODELS; }, get glbMode() { return glbMode; }, get modelHolders() { return modelHolders; },
     get boyBladeVis() { return boyBlades.map(b => b.g.visible); },
+    get sonicRings() { return sonicRings; },
+    get blades() { return blades; },
+    get boyBlades() { return boyBlades; },
     get playerRoot() { return playerRoot; }, get playerMesh() { return playerMesh; },
     setTime(t) { elapsed = t; }, setHp(v) { P.hp = v; }, get obstacles() { return obstacles; }, get keys() { return keys; },
     get renderInfo() { return renderer && renderer.info ? { calls: renderer.info.render.calls, tris: renderer.info.render.triangles, textures: renderer.info.memory.textures, geos: renderer.info.memory.geometries } : null; }
