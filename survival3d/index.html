@@ -555,7 +555,7 @@
   const BEST_KEY = 'survival3d-best-v1';
   const MUTE_KEY = 'survival3d-mute';
   const MODEL_KEY = 'survival3d-model-v1';
-  const GAME_VER = 'v1.19';          // 发布新版本时改这里：菜单会显示，旧缓存页面也会自动检测更新
+  const GAME_VER = 'v1.20';          // 发布新版本时改这里：菜单会显示，旧缓存页面也会自动检测更新
 
   // 跳跃手感
   const GRAVITY = 26;            // 重力加速度
@@ -627,12 +627,12 @@
   const BOSS_SONIC_SPEED = 7.5;    // 音波扩散速度（单位/秒）
   const BOSS_SONIC_DMG = 30;       // 音波命中伤害
   const BOSS_SONIC_JUMP = 0.95;   // 玩家离地超过此高度可躲过贴地音波
-  // 大笑释放的环形弹幕（一圈敌方光弹，走位/跳跃/翻滚可躲）
-  const BOSS_ORB_COUNT = 18;      // 一圈光弹数量
-  const BOSS_ORB_SPEED = 5.2;     // 光弹飞行速度（单位/秒）
-  const BOSS_ORB_R = 0.45;        // 光弹命中半径
-  const BOSS_ORB_Y = 0.72;        // 光弹飞行高度
-  const BOSS_ORB_LIFE = 2.4;      // 光弹存活时长（飞出场地后销毁）
+  // 大笑释放的环形弹幕（一圈纯红色子弹，走位/跳跃/翻滚可躲；射程覆盖整张地图）
+  const BOSS_ORB_COUNT = 22;      // 一圈子弹数量
+  const BOSS_ORB_SPEED = 7.0;     // 子弹飞行速度（单位/秒）
+  const BOSS_ORB_R = 0.5;        // 子弹命中半径
+  const BOSS_ORB_Y = 0.72;        // 子弹飞行高度
+  const BOSS_ORB_LIFE = 4.0;      // 子弹存活时长（飞出场地后销毁）
 
   const UPGRADES = [
     { id: 'dmg', name: '能量增幅', tag: '攻击', max: 5, desc: '所有攻击伤害 +25%', apply() { S.dmg *= 1.25; } },
@@ -787,10 +787,10 @@
         const src = c.createBufferSource(); src.buffer = laughBuf;
         const g = c.createGain();
         g.gain.setValueAtTime(0.0001, c.currentTime);
-        g.gain.linearRampToValueAtTime(0.5, c.currentTime + 0.06);
+        g.gain.linearRampToValueAtTime(0.9, c.currentTime + 0.04);
         g.gain.gain.exponentialRampToValueAtTime(0.0001, c.currentTime + laughBuf.duration);
-        duckBgm(true);
-        src.onended = () => { try { duckBgm(false); } catch (e) {} };
+        duckBgm(true, true);
+        src.onended = () => { try { duckBgm(false, true); } catch (e) {} };
         src.connect(g); g.connect(c.destination);
         src.start();
       } catch (e) {}
@@ -891,9 +891,10 @@
       curBgm.gain.gain.cancelScheduledValues(c.currentTime);
       curBgm.gain.gain.setTargetAtTime(muted ? 0.0001 : BGM_BASE, c.currentTime, 0.2);
     }
-    function duckBgm(on) {
+    function duckBgm(on, strong) {
       if (!curBgm) return; const c = ac(); if (!c) return;
-      const target = muted ? 0.0001 : (on ? BGM_BASE * 0.55 : BGM_BASE);
+      const duckMul = strong ? 0.30 : 0.55;
+      const target = muted ? 0.0001 : (on ? BGM_BASE * duckMul : BGM_BASE);
       curBgm.gain.gain.setTargetAtTime(target, c.currentTime, 0.08);
     }
     function startBgm(key) {
@@ -949,6 +950,7 @@
       select() { tone(660, 990, 0.1, 'triangle', 0.05, 0); },
       slash() { tone(1150, 260, 0.09, 'sawtooth', 0.028, 0); },
       laugh() { ensureLaughBuf(); playLaugh(); },
+      preloadLaugh() { ensureLaughBuf(); },
       ultBoy() { tone(300, 960, 0.18, 'sawtooth', 0.05, 0); tone(880, 1760, 0.22, 'triangle', 0.055, 0.05); tone(1320, 2640, 0.2, 'sine', 0.035, 0.1); },
       kick() { tone(190, 70, 0.15, 'square', 0.06, 0); tone(920, 320, 0.09, 'triangle', 0.045, 0.01); },
       slam() { tone(130, 38, 0.42, 'sawtooth', 0.09, 0); tone(320, 80, 0.3, 'square', 0.05, 0.02); tone(900, 180, 0.2, 'triangle', 0.04, 0); },
@@ -1604,7 +1606,7 @@
     MAT.eyeW = bas(0xffffff);
 
     MAT.projCore = bas(0xffe066);
-    MAT.orbCore = bas(0xff5a3c, { transparent: true, opacity: 0.95 });
+    MAT.orbCore = bas(0xff1f1f, { transparent: true, opacity: 1.0 });
     MAT.vcol = bas(0xffffff, { vertexColors: true });
     MAT.shockBase = bas(0xffffff, { transparent: true, opacity: 0.8, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide });
     MAT.energy = bas(0xffffff, { vertexColors: true });
@@ -1674,7 +1676,8 @@
     for (let i = 0; i < ORB_MAX; i++) {
       const g = new THREE.Group();
       const core = new THREE.Mesh(GEO.projCore, MAT.orbCore);
-      const glow = glowSprite(0xff6a3c, 1.1, 0.9);
+      core.scale.setScalar(1.55);
+      const glow = glowSprite(0xff2a2a, 1.7, 0.95);
       g.add(core); g.add(glow); g.visible = false; scene.add(g);
       enemyOrbs.push({ mesh: g, core, glow, active: false, x: 0, z: 0, vx: 0, vz: 0, life: 0, hit: false });
     }
@@ -3089,12 +3092,14 @@
     }
     // 普通怪
     spawnTimer -= dt;
-    const interval = Math.max(0.58, 1.0 - elapsed * 0.002);
-    const cap = MAX_ENEMIES;
+    const bossAlive = enemies.some(q => q.boss && !q.dead);
+    // Boss 登场后：大幅拉长刷新间隔、压低场上数量，让玩家专注 Boss 战
+    const interval = bossAlive ? 2.8 : Math.max(0.58, 1.0 - elapsed * 0.002);
+    const cap = bossAlive ? 10 : MAX_ENEMIES;
     while (spawnTimer <= 0) {
       spawnTimer += interval;
       if (enemies.length >= cap) { spawnTimer = 0.15; break; }
-      const n = 1 + Math.floor(elapsed / 85);
+      const n = bossAlive ? 1 : 1 + Math.floor(elapsed / 85);
       for (let i = 0; i < n && enemies.length < cap; i++) {
         const r = Math.random();
         let kind = 'slime';
@@ -3874,7 +3879,7 @@
       const o = enemyOrbs[i];
       if (!o.active) continue;
       o.x += o.vx * dt; o.z += o.vz * dt; o.life -= dt;
-      const out = o.life <= 0 || o.x * o.x + o.z * o.z > 11 * 11;
+      const out = o.life <= 0 || o.x * o.x + o.z * o.z > (ARENA_R + 2) * (ARENA_R + 2);
       if (out) { o.active = false; o.mesh.visible = false; continue; }
       o.mesh.position.set(o.x, BOSS_ORB_Y + Math.sin(o.life * 18) * 0.04, o.z);
       o.core.rotation.y += dt * 9;
@@ -3885,7 +3890,7 @@
           const canDodge = P.y >= BOSS_SONIC_JUMP;              // 跳得够高躲过
           if (!canDodge && P.rollT <= 0 && P.hurtCd <= 0) {
             hurtPlayer(BOSS_SONIC_DMG, null);
-            spawnBurst(o.x, BOSS_ORB_Y, o.z, '#ff8a5c', 4, 2.6, 0.22, 0.3);
+            spawnBurst(o.x, BOSS_ORB_Y, o.z, '#ff3030', 4, 2.6, 0.22, 0.3);
             o.active = false; o.mesh.visible = false;
             if (state !== 'playing') return;
           }
@@ -4233,9 +4238,8 @@
           SFX.laugh();
         }
       } else if (e.ai === 'laugh') {
-        // 大笑结束 → 一道淡环提示范围 + 一圈红橙弹幕
+        // 大笑结束 → 吐出一圈纯红色子弹（走位/跳跃/翻滚可躲）
         if (e.aiT <= 0) {
-          spawnSonicRing(e.x, e.z);
           spawnBossOrbs(e.x, e.z);
           e.ai = 'recover'; e.aiT = BOSS_RECOVER;
           if (e.warn) e.warn.visible = false;
@@ -4908,6 +4912,7 @@
   function startGame() {
     if (!ready) return;
     SFX.unlock();
+    SFX.preloadLaugh();
     resetRun();
     overlay.classList.add('hidden');
     releaseFocus();
