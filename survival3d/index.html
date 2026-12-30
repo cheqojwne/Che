@@ -555,7 +555,7 @@
   const BEST_KEY = 'survival3d-best-v1';
   const MUTE_KEY = 'survival3d-mute';
   const MODEL_KEY = 'survival3d-model-v1';
-  const GAME_VER = 'v1.18';          // 发布新版本时改这里：菜单会显示，旧缓存页面也会自动检测更新
+  const GAME_VER = 'v1.19';          // 发布新版本时改这里：菜单会显示，旧缓存页面也会自动检测更新
 
   // 跳跃手感
   const GRAVITY = 26;            // 重力加速度
@@ -789,6 +789,8 @@
         g.gain.setValueAtTime(0.0001, c.currentTime);
         g.gain.linearRampToValueAtTime(0.5, c.currentTime + 0.06);
         g.gain.gain.exponentialRampToValueAtTime(0.0001, c.currentTime + laughBuf.duration);
+        duckBgm(true);
+        src.onended = () => { try { duckBgm(false); } catch (e) {} };
         src.connect(g); g.connect(c.destination);
         src.start();
       } catch (e) {}
@@ -848,6 +850,89 @@
         tone(64, 34, 1.5, 'sine', 0.09, delay || 0.2);
       } catch (e) {}
     }
+
+    // ---- 背景音乐：循环 BGM + 一次性 stinger（独立 GainNode，复用同一 AudioContext）----
+    const BGM_FILES = { menu: 'models/bgm_menu.mp3', day: 'models/bgm_day.mp3', rain: 'models/bgm_rain.mp3', boss: 'models/bgm_boss.mp3' };
+    const STINGER_FILES = { levelup: 'models/stinger_levelup.mp3', win: 'models/stinger_win.mp3', lose: 'models/stinger_lose.mp3' };
+    const bgmBufs = {}, stingerBufs = {}, bgmLoading = {}, stingerLoading = {};
+    const stingerFired = [];
+    let curBgm = null;
+    const BGM_BASE = 0.42;
+    function ensureBgmBuf(key) {
+      if (bgmBufs[key] || bgmLoading[key]) return;
+      bgmLoading[key] = true;
+      fetch(BGM_FILES[key]).then(r => r.arrayBuffer()).then(ab => {
+        const c = ac(); if (!c) { bgmLoading[key] = false; return; }
+        return c.decodeAudioData(ab).then(buf => { bgmBufs[key] = buf; bgmLoading[key] = false; });
+      }).catch(() => { bgmLoading[key] = false; });
+    }
+    function ensureStingerBuf(name) {
+      if (stingerBufs[name] || stingerLoading[name]) return;
+      stingerLoading[name] = true;
+      fetch(STINGER_FILES[name]).then(r => r.arrayBuffer()).then(ab => {
+        const c = ac(); if (!c) { stingerLoading[name] = false; return; }
+        return c.decodeAudioData(ab).then(buf => { stingerBufs[name] = buf; stingerLoading[name] = false; });
+      }).catch(() => { stingerLoading[name] = false; });
+    }
+    function fadeOutCurrent(fade) {
+      if (!curBgm) return;
+      const c = ac(); if (!c) return;
+      const old = curBgm; curBgm = null;
+      try {
+        const t = c.currentTime, f = fade || 0.5;
+        old.gain.gain.cancelScheduledValues(t);
+        old.gain.gain.setValueAtTime(Math.max(0.0001, old.gain.gain.value), t);
+        old.gain.gain.exponentialRampToValueAtTime(0.0001, t + f);
+        old.source.stop(t + f + 0.05);
+      } catch (e) {}
+    }
+    function restoreBgmGain() {
+      if (!curBgm) return; const c = ac(); if (!c) return;
+      curBgm.gain.gain.cancelScheduledValues(c.currentTime);
+      curBgm.gain.gain.setTargetAtTime(muted ? 0.0001 : BGM_BASE, c.currentTime, 0.2);
+    }
+    function duckBgm(on) {
+      if (!curBgm) return; const c = ac(); if (!c) return;
+      const target = muted ? 0.0001 : (on ? BGM_BASE * 0.55 : BGM_BASE);
+      curBgm.gain.gain.setTargetAtTime(target, c.currentTime, 0.08);
+    }
+    function startBgm(key) {
+      const c = ac(); if (!c) return;
+      if (!bgmBufs[key]) { ensureBgmBuf(key); return; }
+      if (curBgm && curBgm.key === key) { restoreBgmGain(); return; }
+      fadeOutCurrent(0.5);
+      const src = c.createBufferSource(); src.buffer = bgmBufs[key]; src.loop = true;
+      const g = c.createGain(); g.gain.value = 0.0001;
+      src.connect(g); g.connect(c.destination);
+      src.start();
+      g.gain.exponentialRampToValueAtTime(muted ? 0.0001 : BGM_BASE, c.currentTime + 1.2);
+      curBgm = { key, source: src, gain: g };
+    }
+    function playStinger(name) {
+      if (muted) return;
+      stingerFired.push(name);
+      const c = ac(); if (!c) return;
+      if (!stingerBufs[name]) { ensureStingerBuf(name); return; }
+      try {
+        const src = c.createBufferSource(); src.buffer = stingerBufs[name];
+        const g = c.createGain();
+        g.gain.setValueAtTime(0.0001, c.currentTime);
+        g.gain.linearRampToValueAtTime(0.5, c.currentTime + 0.05);
+        g.gain.exponentialRampToValueAtTime(0.0001, c.currentTime + stingerBufs[name].duration);
+        src.connect(g); g.connect(c.destination); src.start();
+      } catch (e) {}
+    }
+    function syncBgm(ctx) {
+      let key = null;
+      if (ctx.state === 'menu') key = 'menu';
+      else if (ctx.state === 'playing' || ctx.state === 'levelup') {
+        if (ctx.bossHere) key = 'boss';
+        else if (ctx.night || ctx.rain) key = 'rain';
+        else key = 'day';
+      } else if (ctx.state === 'paused') { if (curBgm) duckBgm(true); return; }
+      else { fadeOutCurrent(0.4); return; }
+      startBgm(key);
+    }
     return {
       unlock() { ac(); },
       shoot() { tone(760, 420, 0.08, 'triangle', 0.028, 0); },
@@ -872,10 +957,17 @@
       ultReady() { tone(880, 880, 0.07, 'sine', 0.026, 0); tone(1320, 1320, 0.11, 'sine', 0.026, 0.07); },
       setRain(v) { try { rainLevel(v); } catch (e) {} },
       thunder(delay) { thunderSfx(delay); },
+      bgmSync(ctx) { syncBgm(ctx); },
+      stinger(name) { playStinger(name); },
+      bgmStop() { fadeOutCurrent(0.4); },
+      bgmDuck(on) { duckBgm(on); },
+      bgmState() { return { key: curBgm ? curBgm.key : null }; },
+      get stingerLog() { return stingerFired.slice(); },
       toggle() {
         muted = !muted;
         try { localStorage.setItem(MUTE_KEY, muted ? '1' : '0'); } catch (e) {}
         try { rainLevel(lastRainV); } catch (e) {}
+        try { restoreBgmGain(); } catch (e) {}
         return muted;
       },
       get muted() { return muted; }
@@ -4369,6 +4461,7 @@
     cardsOverlay.classList.remove('hidden');
     focusPrimary(cardsOverlay);
     SFX.level();
+    SFX.stinger('levelup');
     if (window.__AUTO_PICK__) setTimeout(() => { if (state === 'levelup') pickCard(0); }, 70);
   }
 
@@ -4856,10 +4949,14 @@
     else if (!won && !best.won && rec.time > best.time) { best = rec; isBest = true; }
     if (isBest) { try { localStorage.setItem(BEST_KEY, JSON.stringify(best)); } catch (e) {} }
     if (won) {
+      SFX.bgmStop();
+      SFX.stinger('win');
       SFX.win();
       spawnBurst(P.x, 1.2, P.z, '#ffe08a', 14, 5, 0.9, 0.9);
       spawnBurst(P.x, 1.0, P.z, '#7be0ff', 10, 4, 0.9, 0.8);
     } else {
+      SFX.bgmStop();
+      SFX.stinger('lose');
       SFX.die();
     }
     showResult(won, isBest, best);
@@ -5634,6 +5731,7 @@
     updateCamera(dt);
     updateSky((state === 'playing' || state === 'menu') ? dt : 0);
     updateHud();
+    SFX.bgmSync({ state, night: phaseLabel() === '夜晚', rain: weather.rain > 0.03, bossHere: !!(enemies.find(e => e.boss && !e.dead)) });
     // 调试预览（仅测试用，正常游玩不受影响）：__PREVIEW__ = {camYaw, dist, camY, lookY, yaw}
     if (window.__PREVIEW__ && playerMesh && camera) {
       const pv = window.__PREVIEW__;
@@ -5719,6 +5817,8 @@
     get elapsed() { return elapsed; }, get kills() { return kills; }, get taken() { return taken; },
     start: startGame, menu: backToMenu, pick: pickCard, finish: finishRun, jump: doJump, roll: doRoll, setModel: setPlayerModel, hit: hitEnemy,
     get boss() { return enemies.find(e => e.boss) || null; },
+    get bgm() { return SFX.bgmState(); },
+    get stingerLog() { return SFX.stingerLog; },
     useUlt: tryUlt, spawnPickup: (kind, x, z) => spawnPickup(kind, x, z, x != null),
     get ult() { return ult; }, get pickups() { return pickups; }, get freezeT() { return freezeT; },
     get sky() { return { day: dayT, hour: dayHour(), phase: phaseLabel(), clock: dayClock(), rain: weather.rain, target: weather.target, wet: weather.wet, flash: weather.flash, state: weather.state, rolled: weather.rolled, force: weather.force, rainVisible: !!(rainFX && rainFX.group.visible) }; },
