@@ -156,6 +156,15 @@
   .panel h2{margin:0;font-size:24px;letter-spacing:.5px}
   .lead{margin:0;color:#c6cce4;font-size:15px;line-height:1.8;max-width:min(420px,40vw)}
   .lead b{color:#ffd775}
+  .goal{
+    display:inline-flex;align-items:center;gap:7px;margin-top:10px;padding:8px 14px;border-radius:12px;
+    border:1px solid rgba(255,200,87,.4);background:rgba(255,200,87,.1);color:#e8ecfa;font-size:13.5px;line-height:1.6;
+  }
+  .goal .goal-tag{
+    flex:none;font-weight:800;letter-spacing:1px;color:#2b1c00;background:linear-gradient(180deg,#ffe08a,#ffc857);
+    border-radius:8px;padding:2px 9px;font-size:12px;
+  }
+  .goal b{color:#ffd775}
   .ctrl-row{display:flex;flex-wrap:wrap;gap:8px 16px;font-size:12.5px;color:#9fa9c6;align-items:center}
   .touch-hint{display:none}
   body.touch .touch-hint{display:inline}
@@ -555,7 +564,7 @@
   const BEST_KEY = 'survival3d-best-v1';
   const MUTE_KEY = 'survival3d-mute';
   const MODEL_KEY = 'survival3d-model-v1';
-  const GAME_VER = 'v1.20';          // 发布新版本时改这里：菜单会显示，旧缓存页面也会自动检测更新
+  const GAME_VER = 'v1.21';          // 发布新版本时改这里：菜单会显示，旧缓存页面也会自动检测更新
 
   // 跳跃手感
   const GRAVITY = 26;            // 重力加速度
@@ -3086,7 +3095,7 @@
     if (!bossSpawned && elapsed >= BOSS_AT) {
       bossSpawned = true;
       spawnEnemy('boss', 10.4);
-      toast('本关头目逼近！', true);
+      toast('黄色巨蛙 · 奶蛙逼近！', true);
       camShake = Math.max(camShake, 0.6);
       SFX.elite();
     }
@@ -3618,7 +3627,7 @@
         const a = i / 14 * Math.PI * 2;
         dropGem(e.x + Math.sin(a) * 1.2, e.z + Math.cos(a) * 1.2, 3, true);
       }
-      toast('击败本关头目！回复 20 生命', true);
+      toast('击败奶蛙！回复 20 生命', true);
       SFX.elite();
       // 胜利结算延后到倒地消散动画播完（见 updateDeath），先让玩家看到倒地 + 地面震屏
       e.wonOnDeath = true;
@@ -4803,7 +4812,8 @@
       `<div class="panel menu-panel">
         <div class="kicker">3D · 轻肉鸽生存</div>
         <h1>荒原<span>幸存者</span><em>3D</em></h1>
-        <p class="lead">在荒原上<b>自动攻击</b>涌来的怪物。天色从<b>清晨</b>走到<b>深夜</b>，入夜可能下起<b>夜雨</b>；按 <b>E</b> 释放大招，坚持到 <b>Boss 登场</b>并将其击败即可通关。</p>
+        <p class="lead">在荒原上<b>自动攻击</b>涌来的怪物，从<b>清晨</b>撑到<b>深夜</b>，入夜可能下起<b>夜雨</b>；按 <b>E</b> 释放大招，一路不断强化自己。</p>
+        <div class="goal"><span class="goal-tag">本局目标</span><span>击败最终 Boss——一只黄色圆胖的巨型<b>奶蛙</b>，将它打倒即可通关。</span></div>
         <div class="model-pick">
           <div class="model-label"><b>选择主角（攻击方式不同）</b></div>
           <div class="model-row" id="modelRow">
