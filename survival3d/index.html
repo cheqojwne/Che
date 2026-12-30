@@ -555,7 +555,7 @@
   const BEST_KEY = 'survival3d-best-v1';
   const MUTE_KEY = 'survival3d-mute';
   const MODEL_KEY = 'survival3d-model-v1';
-  const GAME_VER = 'v1.16';          // 发布新版本时改这里：菜单会显示，旧缓存页面也会自动检测更新
+  const GAME_VER = 'v1.17';          // 发布新版本时改这里：菜单会显示，旧缓存页面也会自动检测更新
 
   // 跳跃手感
   const GRAVITY = 26;            // 重力加速度
@@ -1005,6 +1005,7 @@
         const holder = new THREE.Group();
         holder.add(sc);
         holder.userData.baseScale = new THREE.Vector3(1, 1, 1);
+        holder.userData.anims = gltf.animations || [];
         bossGlbHolder = holder;
         return holder;
       } catch (e) {
@@ -1016,6 +1017,21 @@
     return bossGlbPromise;
   }
 
+  // 播放 Boss 骨骼动画剪辑（模板剪辑共享，mixer 每实例独立）
+  function playBossClip(group, name, fade) {
+    const mixer = group.userData.mixer, clips = group.userData.anims;
+    if (!mixer || !clips || !clips.length) return;
+    if (group.userData.animName === name) return;
+    const clip = clips.find(c => c.name === name) || clips[0];
+    if (!clip) return;
+    const acts = group.userData.actions || (group.userData.actions = {});
+    let act = acts[name];
+    if (!act) { act = mixer.clipAction(clip); acts[name] = act; }
+    for (const k in acts) { if (k !== name) acts[k].fadeOut(fade || 0.12); }
+    act.reset().setLoop(THREE.LoopRepeat, Infinity).fadeIn(fade || 0.12).play();
+    group.userData.animName = name;
+  }
+
   // 把 GLB 模板挂到 Boss 图组；成功后清掉兜底低模，belly 受击钩子改挂整个模型
   async function attachBossFigureGlb(group, fig) {
     const tpl = await loadBossGlbTemplate();
@@ -1025,6 +1041,15 @@
     fig.add(tpl);
     fig.userData.belly = tpl;
     group.userData.belly = tpl;
+    const clips = tpl.userData.anims || [];
+    if (clips.length && THREE.AnimationMixer) {
+      const mixer = new THREE.AnimationMixer(tpl);
+      group.userData.mixer = mixer;
+      group.userData.anims = clips;
+      group.userData.actions = {};
+      group.userData.animName = '';
+      playBossClip(group, 'idle', 0);
+    }
   }
 
   function fail(msg) {
@@ -1536,13 +1561,13 @@
       shocks.push({ mesh: m, life: 0, max: 0.34, r: 2 });
     }
 
-    // Boss 环形音波池：捧腹大笑后向四周扩散的贴地波纹（跳起可躲）
-    GEO.sonic = new THREE.RingGeometry(0.86, 1.0, 40).rotateX(-Math.PI / 2);
-    MAT.sonic = bas(0xff7a3c, { transparent: true, opacity: 0.55, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide });
-    for (let i = 0; i < 3; i++) {
+    // Boss 环形音波池：捧腹大笑后向四周层层扩散的贴地声波（跳起可躲）
+    GEO.sonic = new THREE.RingGeometry(0.78, 1.0, 40).rotateX(-Math.PI / 2);
+    MAT.sonic = bas(0xffc07a, { transparent: true, opacity: 0.5, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide });
+    for (let i = 0; i < 6; i++) {
       const m = new THREE.Mesh(GEO.sonic, MAT.sonic.clone());
       m.visible = false; m.renderOrder = 16; scene.add(m);
-      sonicRings.push({ mesh: m, active: false, x: 0, z: 0, r: 0, hit: false, life: 0 });
+      sonicRings.push({ mesh: m, active: false, waiting: 0, x: 0, z: 0, r: 0, hit: false, life: 0 });
     }
 
     // 道具池：磁铁 / 冰冻石（各自带辉光、光柱与地面光环）
@@ -2836,6 +2861,23 @@
       );
       warn.position.y = 0.03; warn.renderOrder = 18; warn.visible = false;
       g.add(warn);
+      // 大笑咧嘴贴片：GLB 面部为固定贴图、无嘴部形变，大笑时在嘴部叠加张嘴口腔+上排牙
+      const mouth = new THREE.Group();
+      const oral = new THREE.Mesh(
+        new THREE.CircleGeometry(1, 20),
+        new THREE.MeshBasicMaterial({ color: 0x3a150e, transparent: true, opacity: 0.96, depthWrite: false, depthTest: false, side: THREE.DoubleSide })
+      );
+      oral.scale.set(0.18, 0.16, 1); oral.renderOrder = 25;
+      const teeth = new THREE.Mesh(
+        new THREE.CircleGeometry(1, 16),
+        new THREE.MeshBasicMaterial({ color: 0xfff3e6, transparent: true, opacity: 0.95, depthWrite: false, depthTest: false, side: THREE.DoubleSide })
+      );
+      teeth.scale.set(0.13, 0.04, 1); teeth.position.y = 0.11; teeth.renderOrder = 26;
+      mouth.add(oral, teeth);
+      mouth.position.set(0, 3.4, -0.5);
+      mouth.renderOrder = 25; mouth.visible = false;
+      g.add(mouth);
+      g.userData.mouth = mouth;
       g.userData.warnRing = warn;
     }
     return g;
@@ -3671,17 +3713,24 @@
       sh.mesh.material.opacity = 0.75 * (1 - k);
     }
 
-    // Boss 环形音波：向外扩散，贴地；跳起高于阈值或翻滚无敌可躲避
+    // Boss 环形音波：向外层层扩散，贴地；跳起高于阈值或翻滚无敌可躲避
     for (let i = 0; i < sonicRings.length; i++) {
       const s = sonicRings[i];
-      if (!s.active) continue;
+      if (!s.active) {
+        if (s.waiting > 0) {
+          s.waiting -= dt;
+          if (s.waiting <= 0) { s.active = true; s.mesh.visible = true; }
+        }
+        continue;
+      }
       s.r += BOSS_SONIC_SPEED * dt;
       const remain = 1 - s.r / BOSS_SONIC_R;
       if (s.r >= BOSS_SONIC_R || remain <= 0) {
         s.active = false; s.mesh.visible = false; continue;
       }
+      s.mesh.position.set(s.x, 0.05, s.z);
       s.mesh.scale.setScalar(Math.max(0.01, s.r));
-      s.mesh.material.opacity = 0.55 * remain;
+      s.mesh.material.opacity = 0.5 * remain;
       // 命中判定：环带扫过玩家当前位置（每环只扣一次血）
       if (!s.hit) {
         const dx = P.x - s.x, dz = P.z - s.z, pd = Math.hypot(dx, dz);
@@ -4048,14 +4097,15 @@
 
     // 从池里取一个音波环，在 Boss 脚下激活
     function spawnSonicRing(x, z) {
-      for (let i = 0; i < sonicRings.length; i++) {
+      const delays = [0, 0.13, 0.26];   // 三道声波错峰递进
+      let k = 0;
+      for (let i = 0; i < sonicRings.length && k < delays.length; i++) {
         const s = sonicRings[i];
-        if (s.active) continue;
-        s.active = true; s.x = x; s.z = z; s.r = 0; s.hit = false; s.life = 0;
-        s.mesh.visible = true;
-        s.mesh.position.set(x, 0.05, z);
-        s.mesh.scale.setScalar(0.01);
-        return;
+        if (s.active || s.waiting > 0) continue;
+        s.active = false; s.waiting = delays[k];
+        s.x = x; s.z = z; s.r = 0; s.hit = false; s.life = 0;
+        s.mesh.visible = false;
+        k++;
       }
     }
 
@@ -4125,6 +4175,12 @@
         const b = Math.abs(Math.sin(e.phase));
         const windup = e.ai === 'windup', dashing = e.ai === 'dash';
         const laughing = e.ai === 'laugh' || e.ai === 'laughWarn';
+        // 骨骼动画：大笑播 laugh，冲撞/蓄力播 run，逼近移动播 walk，其余 idle
+        const bossAnim = laughing ? 'laugh' : (dashing || windup ? 'run' : (e.ai === 'chase' ? 'walk' : 'idle'));
+        if (e.group.userData.mixer) {
+          playBossClip(e.group, bossAnim, 0.12);
+          if (e.frozen <= 0) e.group.userData.mixer.update(adt);
+        }
         const bob = laughing ? Math.abs(Math.sin(worldTime * 18)) * 0.05 : b * 0.16 * e.baseScale;
         e.group.position.set(e.x, bob, e.z);
         const pitch = dashing ? 0.30 : (laughing ? -0.16 : 0.04);
@@ -4143,6 +4199,21 @@
           const by = breath * (1 - s * 0.24) + wob;
           const bxz = breath * (1 + s * 0.16) - wob;
           belly.scale.set(b0.x * bxz, b0.y * by, b0.z * bxz);
+        }
+        if (e.group.userData.mouth) {
+          const m = e.group.userData.mouth;
+          if (laughing) {
+            if (!e.headNode) { e.group.traverse(o => { if (o.name === 'head') e.headNode = o; }); }
+            if (e.headNode) {
+              const hp = e.headNode.getWorldPosition(new THREE.Vector3());
+              const lp = e.group.worldToLocal(hp.clone());
+              lp.y += 0.44; lp.z += 0.16;   // 嘴部：头部中间、脸前（模型正面朝 +Z）
+              m.position.copy(lp);
+            }
+            m.visible = true;
+          } else {
+            m.visible = false;
+          }
         }
         if (e.aura) { const k = 0.9 + Math.sin(worldTime * 4) * 0.12; e.aura.scale.set(3.9 * k, 3.9 * k, 1); }
         if (e.bar) {
@@ -4440,6 +4511,7 @@
   }
 
   function updateCamera(dt) {
+    if (window.__CAM_LOCK) return;
     const aspect = camera.aspect;
     const narrow = aspect < 0.85;
     let dx, dy, dz, tx, ty, tz;
@@ -4649,7 +4721,7 @@
     enemies.length = 0;
     for (let i = 0; i < projs.length; i++) { projs[i].active = false; projs[i].mesh.visible = false; projs[i].hit.length = 0; }
     for (let i = 0; i < shocks.length; i++) { shocks[i].life = 0; shocks[i].mesh.visible = false; }
-    for (let i = 0; i < sonicRings.length; i++) { sonicRings[i].active = false; sonicRings[i].mesh.visible = false; }
+    for (let i = 0; i < sonicRings.length; i++) { sonicRings[i].active = false; sonicRings[i].waiting = 0; sonicRings[i].mesh.visible = false; }
     for (let i = 0; i < gems.length; i++) { gems[i].active = false; gems[i].mesh.visible = false; }
     for (let i = 0; i < parts.length; i++) { parts[i].life = 0; parts[i].mesh.visible = false; }
     for (let i = 0; i < blades.length; i++) blades[i].g.visible = false;
@@ -5581,6 +5653,7 @@
     setWet(v) { weather.wet = v; },
     setFlash(v) { weather.flash = v; if (v) weather.rain = Math.max(weather.rain, 0.8), weather.force = true, weather.target = 1; },
     proj(x, y, z) { const v = new THREE.Vector3(x, y == null ? 0.9 : y, z == null ? 0 : z).project(camera); return { x: v.x * 0.5 + 0.5, y: -v.y * 0.5 + 0.5 }; },
+    get camera() { return camera; },
     levelUp: openLevelUp,
     get post() { return { loaded: post.ok, failed: post.failed, bloom: !!post.bloomPass, weather: !!post.weatherPass }; },
     get weather() { return weather; },
