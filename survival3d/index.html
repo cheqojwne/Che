@@ -569,7 +569,7 @@
   const BEST_KEY = 'survival3d-best-v1';
   const MUTE_KEY = 'survival3d-mute';
   const MODEL_KEY = 'survival3d-model-v1';
-  const GAME_VER = 'v1.23';          // 发布新版本时改这里：菜单会显示，旧缓存页面也会自动检测更新
+  const GAME_VER = 'v1.24';          // 发布新版本时改这里：菜单会显示，旧缓存页面也会自动检测更新
 
   // 跳跃手感
   const GRAVITY = 26;            // 重力加速度
@@ -673,18 +673,18 @@
     { id: 'xp', name: '学者之心', tag: '成长', max: 3, desc: '获得经验 +20%', apply() { S.xpMul += 0.2; } }
   ];
 
-  // Three.js 多 CDN 回退（BootCDN 国内友好 → cdnjs → unpkg → jsDelivr）
+  // Three.js 多 CDN 回退（jsDelivr 多镜像 → unpkg → cdnjs → BootCDN，串行、就绪即返回）
   const THREE_CDNS = [
-    'https://cdn.bootcdn.net/ajax/libs/three.js/r128/three.min.js',
-    'https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js',
+    'https://cdn.jsdelivr.net/npm/three@0.128.0/build/three.min.js',
     'https://unpkg.com/three@0.128.0/build/three.min.js',
-    'https://cdn.jsdelivr.net/npm/three@0.128.0/build/three.min.js'
+    'https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js',
+    'https://cdn.bootcdn.net/ajax/libs/three.js/r128/three.min.js'
   ];
 
   const GLTF_CDNS = [
-    'https://fastly.jsdelivr.net/npm/three@0.128.0/examples/js/loaders/GLTFLoader.js',
-    'https://unpkg.com/three@0.128.0/examples/js/loaders/GLTFLoader.js',
     'https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/loaders/GLTFLoader.js',
+    'https://unpkg.com/three@0.128.0/examples/js/loaders/GLTFLoader.js',
+    'https://fastly.jsdelivr.net/npm/three@0.128.0/examples/js/loaders/GLTFLoader.js',
     'https://gcore.jsdelivr.net/npm/three@0.128.0/examples/js/loaders/GLTFLoader.js'
   ];
 
@@ -805,7 +805,7 @@
     function ensureLaughBuf() {
       if (laughBuf || laughLoading) return;
       laughLoading = true;
-      fetch('models/laugh.mp3').then(r => r.arrayBuffer()).then(ab => {
+      fetch('models/laugh.mp3?v=5').then(r => r.arrayBuffer()).then(ab => {
         const c = ac();
         if (!c) { laughLoading = false; return; }
         return c.decodeAudioData(ab).then(buf => { laughBuf = buf; laughLoading = false; });
@@ -883,8 +883,8 @@
     }
 
     // ---- 背景音乐：循环 BGM + 一次性 stinger（独立 GainNode，复用同一 AudioContext）----
-    const BGM_FILES = { menu: 'models/bgm_menu.mp3', day: 'models/bgm_day.mp3', rain: 'models/bgm_rain.mp3', boss: 'models/bgm_boss.mp3' };
-    const STINGER_FILES = { levelup: 'models/stinger_levelup.mp3', win: 'models/stinger_win.mp3', lose: 'models/stinger_lose.mp3' };
+    const BGM_FILES = { menu: 'models/bgm_menu.mp3?v=5', day: 'models/bgm_day.mp3?v=5', rain: 'models/bgm_rain.mp3?v=5', boss: 'models/bgm_boss.mp3?v=5' };
+    const STINGER_FILES = { levelup: 'models/stinger_levelup.mp3?v=5', win: 'models/stinger_win.mp3?v=5', lose: 'models/stinger_lose.mp3?v=5' };
     const bgmBufs = {}, stingerBufs = {}, bgmLoading = {}, stingerLoading = {};
     const stingerFired = [];
     let curBgm = null;
@@ -1029,7 +1029,7 @@
         s.onload = s.onerror = null;
         if (s.parentNode) s.parentNode.removeChild(s);
         reject(new Error('timeout'));
-      }, timeout || 8000);
+      }, timeout || 4000);
       s.onload = () => { if (done) return; done = true; clearTimeout(timer); resolve(); };
       s.onerror = () => {
         if (done) return; done = true; clearTimeout(timer);
@@ -1045,7 +1045,7 @@
     let lastErr = null;
     for (const url of THREE_CDNS) {
       try {
-        await loadScript(url, 8000);
+        await loadScript(url, 4000);
         if (window.THREE) { THREE = window.THREE; return; }
       } catch (e) { lastErr = e; }
     }
@@ -1056,7 +1056,7 @@
     let lastErr = null;
     for (const url of GLTF_CDNS) {
       try {
-        await loadScript(url, 8000);
+        await loadScript(url, 4000);
         if (THREE.GLTFLoader) return;
       } catch (e) { lastErr = e; }
     }
