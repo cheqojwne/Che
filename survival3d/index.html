@@ -593,7 +593,7 @@
   const BEST_KEY = 'survival3d-best-v1';
   const MUTE_KEY = 'survival3d-mute';
   const MODEL_KEY = 'survival3d-model-v1';
-  const GAME_VER = 'v1.26';          // 发布新版本时改这里：菜单会显示，旧缓存页面也会自动检测更新
+  const GAME_VER = 'v1.27';          // 发布新版本时改这里：菜单会显示，旧缓存页面也会自动检测更新
 
   // 跳跃手感
   const GRAVITY = 26;            // 重力加速度
@@ -667,7 +667,12 @@
     bat:   { hp: 11, speed: 5.3, dmg: 5, r: 0.42, xp: 1 },
     brute: { hp: 78, speed: 2.55, dmg: 13, r: 0.92, xp: 3 },
     calf:  { hp: 16, speed: 1.5, dmg: 6, r: 0.5, xp: 1 },   // 第二关白天温顺中立生物：平时游荡不攻击，被打后反击
+    pack:  { hp: 14, speed: 4.1, dmg: 6, r: 0.45, xp: 1 },  // 群居小怪：低血低伤，成群快速扑击
+    dart:  { hp: 26, speed: 4.2, dmg: 10, r: 0.5, xp: 2 },  // 远程飞行：空中盘旋，保持距离吐直线弹
+    heavy: { hp: 125, speed: 2.1, dmg: 18, r: 1.05, xp: 4 }, // 近战坦克：高血高伤，缓慢冲撞
     elite: { hp: 230, speed: 3.0, dmg: 16, r: 1.75, xp: 8 },
+    elite_deer:  { hp: 320, speed: 3.2, dmg: 18, r: 1.5, xp: 12 }, // 粉发鹿角精英：自动追踪缓慢子弹，掩体躲避
+    elite_coral:{ hp: 320, speed: 3.0, dmg: 20, r: 1.5, xp: 12 }, // 蓝发珊瑚精英：跳跃落地蓝色水波，掩体/跳跃躲避
     boss:  { hp: 6000, speed: 2.6, dmg: 34, r: 1.95, xp: 12 }
   };
 
@@ -696,6 +701,12 @@
   const BOSS_ORB_WAVES = 3;        // 大笑后连续发射的弹幕波数（避免单圈太好躲）
   const BOSS_ORB_WAVE_GAP = 0.55;  // 相邻两波间隔（秒）
   const BOSS_ORB_WAVE_ACCEL = 0.08; // 后续每波子弹提速比例（威慑递增）
+  // Boss 三阶段长大：按血量比例升阶段，体型变大、提速、弹幕波数递增
+  const BOSS_STAGES = [
+    { frac: 0.666, scale: 1.00, speed: 2.60, orbWaves: 3 },  // 一阶段：基础形态
+    { frac: 0.333, scale: 1.16, speed: 3.00, orbWaves: 4 },  // 二阶段：发怒变大
+    { frac: 0.000, scale: 1.34, speed: 3.40, orbWaves: 5 }   // 三阶段：狂暴最终形态
+  ];
 
   const UPGRADES = [
     { id: 'dmg', name: '能量增幅', tag: '攻击', max: 5, desc: '所有攻击伤害 +25%', apply() { S.dmg *= 1.25; } },
@@ -756,13 +767,13 @@
   let glbMode = false;        // 当前主角是否使用 GLB 模型
   let GLOW_TEX;
   const GEO = {}, MAT = {};
-  const enemies = [], projs = [], gems = [], parts = [], blades = [], obstacles = [], fadeObjs = [], shocks = [], pickups = [], boyBlades = [], sonicRings = [], enemyOrbs = [], resources = [];
+  const enemies = [], projs = [], gems = [], parts = [], blades = [], obstacles = [], fadeObjs = [], shocks = [], pickups = [], boyBlades = [], sonicRings = [], enemyOrbs = [], waves = [], resources = [];
   let boyUltG = null;
   let SNACKS = [], shockCursor = 0;
 
   let state = 'loading';
   let elapsed = 0, kills = 0, spawnTimer = 0, eliteIdx = 0, bossSpawned = false;
-  let peaceTimer = 0, nightTimer = 0;   // 第二关：白天中立怪补刷计时 / 夜晚敌对怪刷新计时
+  let peaceTimer = 0, nightTimer = 0, eliteTimer = 0;   // 第二关：白天中立怪 / 夜晚敌对怪 / 精英怪刷新计时
   let level = 1;                  // 1=人类讨伐奶蛙；2=重生为小奶蛙的开放关卡
   let bodyScale = 1;              // 主角体型倍率（第二关随等级正增长）
   let arenaR = PLAYER_R;          // 当前关卡活动半径（第二关放大为开放大地图）
@@ -840,31 +851,65 @@
         o.start(t); o.stop(t + dur + 0.03);
       } catch (e) {}
     }
-    // ---- Boss 捧腹大笑音频（懒加载解码 models/laugh.mp3，缓存缓冲）----
-    let laughBuf = null, laughLoading = false;
+    // ---- Boss 捧腹大笑音频（提前预载 + 解码缓存；失败可重试，缓冲未就绪先记一次待补发）----
+    let laughBuf = null, laughLoading = false, laughPending = false, laughErr = '';
     function ensureLaughBuf() {
       if (laughBuf || laughLoading) return;
-      laughLoading = true;
-      fetch('models/laugh.mp3?v=5').then(r => r.arrayBuffer()).then(ab => {
+      laughLoading = true; laughErr = '';
+      fetch('models/laugh.mp3?v=6').then(r => {
+        if (!r.ok) throw new Error('HTTP ' + r.status);
+        return r.arrayBuffer();
+      }).then(ab => {
         const c = ac();
         if (!c) { laughLoading = false; return; }
-        return c.decodeAudioData(ab).then(buf => { laughBuf = buf; laughLoading = false; });
-      }).catch(() => { laughLoading = false; });
+        return c.decodeAudioData(ab).then(buf => {
+          laughBuf = buf; laughLoading = false;
+          if (laughPending) { laughPending = false; playLaugh(); }  // 缓冲就绪后补发被错过的大笑
+        });
+      }).catch(err => { laughLoading = false; laughErr = String((err && err.message) || err); });
+    }
+    // 真实 laugh 缓冲不可用时的合成兜底：一串上扬短促"哈"脉冲，保证 Boss 不静默
+    function playLaughFallback() {
+      if (muted) return;
+      const c = ac(); if (!c) return;
+      for (let i = 0; i < 4; i++) {
+        try {
+          const t = c.currentTime + i * 0.22;
+          const o = c.createOscillator(), g = c.createGain();
+          o.type = 'sawtooth';
+          const f = 180 + i * 42;
+          o.frequency.setValueAtTime(f, t);
+          o.frequency.exponentialRampToValueAtTime(f * 1.3, t + 0.16);
+          g.gain.setValueAtTime(0.0001, t);
+          g.gain.linearRampToValueAtTime(0.06, t + 0.02);
+          g.gain.exponentialRampToValueAtTime(0.0001, t + 0.18);
+          o.connect(g); g.connect(c.destination);
+          o.start(t); o.stop(t + 0.2);
+        } catch (e) {}
+      }
     }
     function playLaugh() {
       if (muted) return;
-      const c = ac(); if (!c || !laughBuf) return;
+      const c = ac();
+      if (c && c.state === 'suspended') { try { c.resume(); } catch (e) {} }
+      if (!laughBuf) {
+        if (laughErr) { playLaughFallback(); }   // 真实缓冲已确认失败：合成兜底
+        else { laughPending = true; ensureLaughBuf(); }  // 仍在加载：记一次，就绪补发
+        return;
+      }
+      if (!c) return;
+      laughPending = false;
       try {
         const src = c.createBufferSource(); src.buffer = laughBuf;
         const g = c.createGain();
         g.gain.setValueAtTime(0.0001, c.currentTime);
         g.gain.linearRampToValueAtTime(0.9, c.currentTime + 0.04);
-        g.gain.gain.exponentialRampToValueAtTime(0.0001, c.currentTime + laughBuf.duration);
+        g.gain.exponentialRampToValueAtTime(0.0001, c.currentTime + laughBuf.duration);
         duckBgm(true, true);
         src.onended = () => { try { duckBgm(false, true); } catch (e) {} };
         src.connect(g); g.connect(c.destination);
         src.start();
-      } catch (e) {}
+      } catch (e) { laughErr = String(e); }
     }
     // ---- 雨声环境音（白噪声 → 滤波 → 循环淡入淡出）与雷声 ----
     let noiseBuf = null, rainSrc = null, rainGain = null, lastRainV = 0;
@@ -1006,7 +1051,7 @@
       startBgm(key);
     }
     return {
-      unlock() { ac(); },
+      unlock() { ac(); ensureLaughBuf(); },
       shoot() { tone(760, 420, 0.08, 'triangle', 0.028, 0); },
       hit() { tone(200, 95, 0.07, 'square', 0.026, 0); },
       gem() { tone(920, 1380, 0.08, 'sine', 0.045, 0); },
@@ -1022,6 +1067,7 @@
       slash() { tone(1150, 260, 0.09, 'sawtooth', 0.028, 0); },
       laugh() { ensureLaughBuf(); playLaugh(); },
       preloadLaugh() { ensureLaughBuf(); },
+      laughDiag() { return { muted, ready: !!laughBuf, loading: laughLoading, pending: laughPending, err: laughErr, ctxState: ctx ? ctx.state : 'none' }; },
       ultBoy() { tone(300, 960, 0.18, 'sawtooth', 0.05, 0); tone(880, 1760, 0.22, 'triangle', 0.055, 0.05); tone(1320, 2640, 0.2, 'sine', 0.035, 0.1); },
       kick() { tone(190, 70, 0.15, 'square', 0.06, 0); tone(920, 320, 0.09, 'triangle', 0.045, 0.01); },
       slam() { tone(130, 38, 0.42, 'sawtooth', 0.09, 0); tone(320, 80, 0.3, 'square', 0.05, 0.02); tone(900, 180, 0.2, 'triangle', 0.04, 0); },
@@ -1750,7 +1796,19 @@
       core.scale.setScalar(1.55);
       const glow = glowSprite(0xff2a2a, 1.7, 0.95);
       g.add(core); g.add(glow); g.visible = false; scene.add(g);
-      enemyOrbs.push({ mesh: g, core, glow, active: false, x: 0, z: 0, vx: 0, vz: 0, life: 0, hit: false });
+      enemyOrbs.push({ mesh: g, core, glow, active: false, x: 0, z: 0, vx: 0, vz: 0, life: 0, hit: false, homing: false, spd: 7.0, dmg: 30, r: 0.5, homingTurn: 0.0 });
+    }
+
+    // 珊瑚精英水波池：蓝色波纹 + 外圈红色警示线条（跳跃 / 掩体躲避）
+    const WAVE_MAX = 6;
+    const waveGeo = new THREE.RingGeometry(0.8, 1.0, 40).rotateX(-Math.PI / 2);
+    for (let i = 0; i < WAVE_MAX; i++) {
+      const wg = new THREE.Group();
+      const inner = new THREE.Mesh(waveGeo, bas(0x5fc6ff, { transparent: true, opacity: 0.5, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide }));
+      const outer = new THREE.Mesh(waveGeo.clone(), bas(0xff2a2a, { transparent: true, opacity: 0.9, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide }));
+      outer.scale.setScalar(1.12);
+      wg.add(inner, outer); wg.visible = false; scene.add(wg);
+      waves.push({ mesh: wg, inner, outer, active: false, x: 0, z: 0, r: 0, life: 0, hit: false });
     }
 
     // 道具池：磁铁 / 冰冻石（各自带辉光、光柱与地面光环）
@@ -2943,8 +3001,13 @@
     slime: { fig: 'mascot', scale: 0.62, color: '#ffe08a' },
     bat:   { fig: 'bunny',  scale: 0.55, color: '#ffb3d1' },
     calf:  { fig: 'bunny',  scale: 0.58, peace: true },   // 中立温顺兔：柔和浅绿配色
+    pack:  { fig: 'mascot', scale: 0.55, color: '#a9c98a' },  // 群居小怪：灰绿小圆
+    dart:  { fig: 'bunny',  scale: 0.55, color: '#c9a8ff' },  // 远程飞行：紫青小飞兔
+    heavy: { fig: 'fox',    scale: 0.95, color: '#b07a52' },  // 近战坦克：壮实深褐
     brute: { fig: 'fox',    scale: 0.80, color: '#ffb07a' },
     elite: { fig: 'fox',    scale: 0.80, color: '#ff86c0' },
+    elite_deer:  { fig: 'deer',  scale: 0.82 },   // 粉发鹿角精英（低模占位，待 GLB）
+    elite_coral:{ fig: 'coral', scale: 0.82 },   // 蓝发珊瑚精英（低模占位，待 GLB）
     boss:  { fig: 'boss',   scale: 3.05, color: '#ffcf2e' }
   };
 
@@ -3134,7 +3197,39 @@
     }
   }
 
-  function buildEnemyMesh(kind, variant) {
+  // 粉发鹿角精英（低模占位，待即梦 GLB）：米白披肩 + 粉发双辫 + 白鹿角
+  function makeDeerFigure(g) {
+    const A = getEnemyAssets();
+    const fur = lam(0xf3e6f0), hair = lam(0xff9cc4), horn = lam(0xf5f0e8), limb = lam(0xd9c2b8);
+    const body = new THREE.Mesh(A.geo.lathe, fur); body.castShadow = true; g.add(body);
+    orb(g, lam(0xfff3f8), 0, 0.74, 0.39, 0.36, 0.42, 0.245);
+    enemyEyes(g, lam(0x6a3a4a), lam(0xffe07a));
+    orb(g, hair, 0, 1.32, -0.05, 0.34, 0.26, 0.30);              // 头顶发包
+    for (const sx of [-1, 1]) {                                  // 双麻花辫
+      orb(g, hair, sx*0.30, 1.10, 0.0, 0.11, 0.16, 0.11);
+      orb(g, hair, sx*0.34, 0.86, 0.02, 0.10, 0.15, 0.10);
+      spike(g, horn, A.geo.cone4, [sx*0.22, 1.34, 0], [sx*0.5, 1, 0], 0.07, 0.30, 0.02);
+      spike(g, horn, A.geo.cone4, [sx*0.18, 1.30, 0.02], [sx*0.15, 1, 0], 0.055, 0.20, 0.02);
+    }
+    enemyLimbs(g, fur, limb, limb, lam(0x8a5a4a));
+  }
+
+  // 蓝发珊瑚精英（低模占位，待即梦 GLB）：浅蓝长发 + 红珊瑚发饰 + 蓝白身
+  function makeCoralFigure(g) {
+    const A = getEnemyAssets();
+    const fur = lam(0xdff0f5), hair = lam(0x9fd8f0), coral = lam(0xe86a5a), limb = lam(0xd9c2b8);
+    const body = new THREE.Mesh(A.geo.lathe, fur); body.castShadow = true; g.add(body);
+    orb(g, lam(0xf3fbff), 0, 0.74, 0.39, 0.36, 0.42, 0.245);
+    enemyEyes(g, lam(0x2a4a5a), lam(0xffd9b0));
+    orb(g, hair, 0, 1.30, -0.08, 0.36, 0.30, 0.30);              // 后发
+    orb(g, hair, -0.26, 1.05, 0.0, 0.12, 0.20, 0.12);
+    orb(g, hair, 0.26, 1.05, 0.0, 0.12, 0.20, 0.12);
+    spike(g, coral, A.geo.cone4, [-0.18, 1.36, 0.0], [-0.3, 1, 0], 0.06, 0.22, 0.02);
+    spike(g, coral, A.geo.cone4, [0.18, 1.36, 0.0], [0.3, 1, 0], 0.06, 0.22, 0.02);
+    enemyLimbs(g, fur, limb, limb, lam(0x8a5a4a));
+  }
+
+    function buildEnemyMesh(kind, variant) {
     const g = new THREE.Group();
     const look = ENEMY_LOOK[kind] || ENEMY_LOOK.slime;
     const fig = new THREE.Group();
@@ -3145,17 +3240,31 @@
       makeBunnyFigure(fig, variant, pm);
     }
     else if (look.fig === 'boss') { makeBossFigure(fig); attachBossFigureGlb(g, fig); }
+    else if (look.fig === 'deer') makeDeerFigure(fig);
+    else if (look.fig === 'coral') makeCoralFigure(fig);
     else makeFoxFigure(fig, kind === 'elite');
     fig.scale.setScalar(look.scale);
     g.add(fig);
     g.userData.belly = fig.userData.belly || null;
-    if (kind === 'elite') {
+    if (kind === 'elite' || kind === 'elite_deer' || kind === 'elite_coral') {
       const aura = glowSprite(0xff6fb5, 2.3, 0.34);
       aura.position.y = 0.84;
       g.add(aura);
       g.userData.aura = aura;
     }
-    if (kind === 'boss') {
+    if (kind === 'elite_deer' || kind === 'elite_coral') {
+      // 出手前头顶警示：红色感叹号 + 红色火焰辉光（AI 蓄力时显示）
+      const alert = new THREE.Group();
+      const bar = new THREE.Mesh(GEO.ball, bas(0xff2222)); bar.scale.set(0.06, 0.17, 0.06); bar.position.y = 0.13;
+      const dot = new THREE.Mesh(GEO.ball, bas(0xff2222)); dot.scale.set(0.06, 0.06, 0.06); dot.position.y = -0.07;
+      const flame = glowSprite(0xff5020, 0.95, 0.7); flame.position.y = 0.08;
+      alert.add(bar, dot, flame);
+      alert.position.y = 1.75;
+      alert.visible = false;
+      g.add(alert);
+      g.userData.alert = alert;
+    }
+        if (kind === 'boss') {
       const aura = glowSprite(0xff4040, 3.4, 0.4);
       aura.position.y = 1.0;
       g.add(aura);
@@ -3235,7 +3344,7 @@
     const group = buildEnemyMesh(kind, variant);
     group.position.set(pos.x, 0.01, pos.z);
     scene.add(group);
-    const elite = kind === 'elite';
+    const elite = kind === 'elite' || kind === 'elite_deer' || kind === 'elite_coral';
     const boss = kind === 'boss';
     // 被冰冻石冻住时的霜蓝辉光（默认隐藏）
     const kSc = elite ? 1.9 : 1;
@@ -3251,9 +3360,11 @@
       phase: Math.random() * 6.28, wob: Math.random() * 6.28,
       hitT: 0, orbCd: 0, dead: false, elite, boss, spawnT: 0, frost, frozen: 0, kbx: 0, kbz: 0,
       baseScale: elite ? 1.9 : 1, belly: group.userData.belly || null,
+      stage: 0, orbWaves: BOSS_ORB_WAVES,
       wingR: group.userData.wingR || null, wingL: group.userData.wingL || null,
       aura: group.userData.aura || null, bar: null, barFill: null,
       ai: 'chase', aiT: 0, dashX: 0, dashZ: 0, warn: group.userData.warnRing || null, attackAlt: false,
+      alert: group.userData.alert || null, shootCd: 1 + Math.random() * 1.5, leapT: 0, vy: 0, hopY: 0,
       neutral: kind === 'calf', agroT: 0, wanderA: Math.random() * 6.28, wanderT: Math.random() * 3
     };
     if (elite || boss) {
@@ -3279,8 +3390,24 @@
       if (hostile.length < L2_NIGHT_MAX && nightTimer <= 0) {
         nightTimer = L2_NIGHT_EVERY[0] + Math.random() * (L2_NIGHT_EVERY[1] - L2_NIGHT_EVERY[0]);
         const r = Math.random();
-        const kind = r < 0.45 ? 'slime' : (r < 0.8 ? 'bat' : 'brute');
+        let kind = 'slime';
+        if (r <  0.30) kind = 'slime';
+        else if (r < 0.50) kind = 'pack';
+        else if (r < 0.68) kind = 'bat';
+        else if (r < 0.82) kind = 'dart';
+        else if (r < 0.92) kind = 'brute';
+        else kind = 'heavy';
         spawnEnemy(kind);
+        if (kind === 'pack') { spawnEnemy('pack'); spawnEnemy('pack'); }  // 群居小怪成组出现
+      }
+      // 精英怪夜间陆续登场，场上各限 1
+      eliteTimer -= dt;
+      if (eliteTimer <= 0) {
+        eliteTimer = 12;
+        const hasDeer = enemies.some(q => !q.dead && q.kind === 'elite_deer');
+        const hasCoral = enemies.some(q => !q.dead && q.kind === 'elite_coral');
+        if (!hasDeer && elapsed > 18) { spawnEnemy('elite_deer', 10.5); toast('粉发鹿角精英出现！', true); SFX.elite(); }
+        else if (!hasCoral && elapsed > 40) { spawnEnemy('elite_coral', 10.5); toast('蓝发珊瑚精英出现！', true); SFX.elite(); }
       }
     } else {
       // 白天：只缓慢补温顺中立生物；不主动刷敌对
@@ -3899,10 +4026,29 @@
     }
   }
 
+  // Boss 三阶段：血量跌破阈值时升级形态——体型变大、提速、弹幕波数递增
+  function checkBossStage(e) {
+    if (!e.boss || e.dead) return;
+    const frac = e.hp / e.maxHp;
+    let st = frac > BOSS_STAGES[0].frac ? 0 : (frac > BOSS_STAGES[1].frac ? 1 : 2);
+    if (e.stage === undefined) e.stage = 0;
+    if (st === e.stage) return;
+    e.stage = st;
+    const cfg = BOSS_STAGES[st];
+    e.baseScale = cfg.scale;
+    e.speed = cfg.speed;
+    e.orbWaves = cfg.orbWaves;
+    toast(st === 1 ? '奶蛙发怒了！体型变大！' : '奶蛙狂暴！最后的形态！', true);
+    camShake = Math.max(camShake, 0.5);
+    spawnBurst(e.x, 1.6, e.z, '#ff6040', 18, 5.5, 0.6, 0.9);
+    SFX.elite();
+  }
+
   function hitEnemy(e, dmg, crit, vx, vz, kbPower) {
     if (e.dead) return;
     e.hp -= dmg;
     e.hitT = 1;
+    if (e.boss) checkBossStage(e);
     if (e.neutral) e.agroT = AGRO_TIME;   // 温顺生物被玩家攻击后激怒，反击一段时间
     const sp = Math.hypot(vx, vz) || 1;
     const baseKb = (e.elite || e.boss) ? 0.6 : (e.kind === 'brute' ? 1.2 : 2.6);
@@ -4193,26 +4339,59 @@
         }
       }
     }
-    // 敌方环形弹幕：红橙光弹直线飞出，跳跃/翻滚无敌可躲
+    // 敌方弹幕：直线弹 / 缓慢追踪弹；撞掩体消散，跳跃/翻滚无敌可躲
     for (let i = 0; i < enemyOrbs.length; i++) {
       const o = enemyOrbs[i];
       if (!o.active) continue;
+      if (o.homing) {
+        const ang = Math.atan2(P.x - o.x, P.z - o.z);
+        const cur = Math.atan2(o.vx, o.vz);
+        let diff = ang - cur;
+        while (diff > Math.PI) diff -= Math.PI * 2;
+        while (diff < -Math.PI) diff += Math.PI * 2;
+        const na = cur + diff * Math.min(1, o.homingTurn * dt);
+        o.vx = Math.sin(na) * o.spd; o.vz = Math.cos(na) * o.spd;
+      }
       o.x += o.vx * dt; o.z += o.vz * dt; o.life -= dt;
-      const out = o.life <= 0 || o.x * o.x + o.z * o.z > (ARENA_R + 2) * (ARENA_R + 2);
+      let blocked = false;
+      for (let k = 0; k < obstacles.length; k++) {
+        const ob = obstacles[k];
+        if (Math.hypot(o.x - ob.x, o.z - ob.z) < ob.r + 0.2) { blocked = true; break; }
+      }
+      const out = o.life <= 0 || blocked || o.x * o.x + o.z * o.z > (ARENA_R + 2) * (ARENA_R + 2);
       if (out) { o.active = false; o.mesh.visible = false; continue; }
       o.mesh.position.set(o.x, BOSS_ORB_Y + Math.sin(o.life * 18) * 0.04, o.z);
       o.core.rotation.y += dt * 9;
       if (!o.hit) {
         const dx = P.x - o.x, dz = P.z - o.z;
-        if (dx * dx + dz * dz < BOSS_ORB_R * BOSS_ORB_R) {
+        const rr = o.r || BOSS_ORB_R;
+        if (dx * dx + dz * dz < rr * rr) {
           o.hit = true;
-          const canDodge = P.y >= BOSS_SONIC_JUMP;              // 跳得够高躲过
+          const canDodge = P.y >= BOSS_SONIC_JUMP;
           if (!canDodge && P.rollT <= 0 && P.hurtCd <= 0) {
-            hurtPlayer(BOSS_SONIC_DMG, null);
+            hurtPlayer(o.dmg || BOSS_SONIC_DMG, null);
             spawnBurst(o.x, BOSS_ORB_Y, o.z, '#ff3030', 4, 2.6, 0.22, 0.3);
             o.active = false; o.mesh.visible = false;
             if (state !== 'playing') return;
           }
+        }
+      }
+    }
+    // 珊瑚精英水波：蓝色波纹 + 外圈红线，贴地扩散；跳跃可躲，贴地命中
+    for (let i = 0; i < waves.length; i++) {
+      const w = waves[i];
+      if (!w.active) continue;
+      w.r += 5.0 * dt;
+      const remain = 1 - w.r / 4.0;
+      if (w.r >= 4.0 || remain <= 0) { w.active = false; w.mesh.visible = false; continue; }
+      w.mesh.position.set(w.x, 0.05, w.z);
+      w.mesh.scale.setScalar(Math.max(0.01, w.r));
+      w.inner.material.opacity = 0.5 * remain; w.outer.material.opacity = 0.9 * remain;
+      if (!w.hit) {
+        const dx = P.x - w.x, dz = P.z - w.z, pd = Math.hypot(dx, dz);
+        if (Math.abs(pd - w.r) < 0.62) {
+          w.hit = true;
+          if (P.y < BOSS_SONIC_JUMP && P.rollT <= 0 && P.hurtCd <= 0) hurtPlayer(w.dmg, null);
         }
       }
     }
@@ -4533,11 +4712,13 @@
       let dx = P.x - e.x, dz = P.z - e.z;
       let d = Math.hypot(dx, dz) || 0.0001;
       const nx = dx / d, nz = dz / d;
+      const contact = e.r + 0.58;
       if (e.boss) {
         updateBossAI(e, dt, nx, nz, d);
         continue;
       }
-      const contact = e.r + 0.58;
+      if (e.kind === 'dart') { updateDartAI(e, dt, nx, nz, d, contact); continue; }
+      if (e.kind === 'elite_deer' || e.kind === 'elite_coral') { updateEliteMobAI(e, dt, nx, nz, d, contact); continue; }
       const l2Peace = level === 2 && !isNightNow();
       if (e.neutral) {
         // 温顺中立：未激怒时慢速游荡、主动避开玩家；被打后反击追击，超时脱战
@@ -4575,7 +4756,78 @@
     }
 
     // 本关头目 AI：逼近 → 交替使用「高速冲撞」与「捧腹大笑环形音波」
-    function updateBossAI(e, dt, nx, nz, d) {
+    // 敌对怪白天游荡（第二和平期）
+    function wanderMob(e, dt) {
+      e.wanderT -= dt;
+      if (e.wanderT <= 0) { e.wanderA = Math.random() * 6.28; e.wanderT = 3 + Math.random() * 4; }
+ e.x += Math.sin(e.wanderA) * e.speed * 0.3 * dt;
+      e.z += Math.cos(e.wanderA) * e.speed * 0.3 * dt;
+      pushOut(e, e.r * 0.55);
+    }
+    function setAlert(e, on) { if (e.alert) e.alert.visible = on; }
+
+    // 远程飞行怪：保持中距离盘旋，周期性吐直线弹
+    function updateDartAI(e, dt, nx, nz, d, contact) {
+      if (level === 2 && !isNightNow()) { wanderMob(e, dt); return; }
+      const KEEP = 5.5;
+      if (d > KEEP + 1.5) { e.x += nx * e.speed * dt; e.z += nz * e.speed * dt; }
+      else if (d < KEEP - 1.5) { e.x -= nx * e.speed * 0.8 * dt; e.z -= nz * e.speed * 0.8 * dt; }
+      else { const px = -nz, pz = nx; e.x += px * e.speed * 0.6 * dt; e.z += pz * e.speed * 0.6 * dt; }
+      pushOut(e, e.r * 0.55);
+      e.shootCd -= dt;
+      if (e.shootCd <= 0 && d < 12) {
+        e.shootCd = 2.2 + Math.random() * 1.0;
+        fireEnemyOrb(e, { spd: 4.6, dmg: e.dmg, color: 0xc9a8ff, life: 3.2 });
+      }
+    }
+
+    // 精英怪状态机：deer 远程追踪弹 + 冲撞；coral 跳跃落地水波 + 冲撞；出手前头顶警示
+    function updateEliteMobAI(e, dt, nx, nz, d, contact) {
+      if (level === 2 && !isNightNow()) { setAlert(e, false); wanderMob(e, dt); return; }
+  e.aiT -= dt;
+      const isCoral = e.kind === 'elite_coral';
+      const near = contact + 0.2;
+      if (e.ai === 'chase') {
+        setAlert(e, false);
+        if (d > near) { e.x += nx * e.speed * dt; e.z += nz * e.speed * dt; }
+        pushOut(e, e.r * 0.55);
+        e.shootCd -= dt;
+        if (e.shootCd <= 0) {
+          if (isCoral) {
+            if (d < 5) {
+              // 交替：一半概率跃起出水波，一半概率直接冲刺冲撞（普攻手段）
+              if (Math.random() < 0.5) { e.ai = 'hopWarn'; e.aiT = 0.35; setAlert(e, true); }
+              else { e.ai = 'dash'; e.aiT = 0.45; e.dashX = nx; e.dashZ = nz; setAlert(e, true); }
+            }
+          } else {
+            e.ai = 'aim'; e.aiT = 0.35; setAlert(e, true);
+          }
+        }
+      } else if (e.ai === 'aim') {
+        if (e.aiT <= 0) {
+          setAlert(e, false);
+          fireEnemyOrb(e, { homing: true, spd: 3.2, dmg: e.dmg, color: 0xff9cc4, life: 4.2, r: 0.55 });
+          e.shootCd = 2.6 + Math.random() * 1.2;
+          if (Math.random() < 0.5) { e.ai = 'dash'; e.aiT = 0.45; e.dashX = nx; e.dashZ = nz; setAlert(e, true); }
+          else e.ai = 'chase';
+        }
+      } else if (e.ai === 'hopWarn') {
+        if (e.aiT <= 0) { setAlert(e, false); e.ai = 'hop'; e.aiT = 0.5; e.vy = 6.5; e.hopY = 0; }
+      } else if (e.ai === 'hop') {
+        if (e.aiT <= 0) {
+          fireWave(e.x, e.z, e.dmg + 4);
+          spawnBurst(e.x, 0.5, e.z, '#5fc6ff', 12, 4, 0.4, 0.6);
+          e.shootCd = 2.8 + Math.random() * 1.2;
+          e.ai = 'chase';
+        }
+      } else if (e.ai === 'dash') {
+        e.x += e.dashX * 8.5 * dt; e.z += e.dashZ * 8.5 * dt;
+        pushOut(e, e.r * 0.55);
+        if (e.aiT <= 0) { setAlert(e, false); e.ai = 'chase'; }
+      }
+    }
+
+        function updateBossAI(e, dt, nx, nz, d) {
       e.aiT -= dt;
       if (e.ai === 'chase') {
         const contact = e.r + 0.6;
@@ -4614,7 +4866,7 @@
         // 大笑结束 → 进入连续弹幕波次（多波红弹，走位/跳跃/翻滚可躲）
         if (e.aiT <= 0) {
           e.ai = 'orbVolley'; e.aiT = BOSS_ORB_WAVE_GAP;
-          e.orbWaves = BOSS_ORB_WAVES; e.orbWaveIdx = 0;
+          e.orbWaveIdx = 0;
           e.orbBase = Math.random() * Math.PI * 2;
         }
       } else if (e.ai === 'orbVolley') {
@@ -4664,7 +4916,31 @@
       }
     }
 
-    // 软分离，避免叠成一团
+    // 普通敌方弹：朝玩家方向发射；homing=true 为缓慢追踪弹（粉发鹿角精英）
+    function fireEnemyOrb(e, opts) {
+      opts = opts || {};
+      const o = enemyOrbs.find(q => !q.active);
+      if (!o) return;
+      const ang = Math.atan2(P.x - e.x, P.z - e.z);
+      const sp = opts.spd || 5.0;
+      o.active = true; o.x = e.x; o.z = e.z;
+      o.vx = Math.sin(ang) * sp; o.vz = Math.cos(ang) * sp;
+      o.life = opts.life || 3.5; o.hit = false;
+      o.homing = !!opts.homing; o.spd = sp; o.dmg = opts.dmg || e.dmg; o.r = opts.r || BOSS_ORB_R;
+      o.homingTurn = opts.homing ? 2.2 : 0;
+      o.glow.material.color.set(opts.color || 0xff2a2a);
+      o.mesh.visible = true;
+      o.mesh.position.set(e.x, BOSS_ORB_Y, e.z);
+    }
+    // 珊瑚精英落地水波：蓝色波纹 + 外圈红线，向外扩散（跳跃 / 掩体躲避）
+    function fireWave(x, z, dmg) {
+      const w = waves.find(q => !q.active);
+      if (!w) return;
+      w.active = true; w.x = x; w.z = z; w.r = 0; w.hit = false; w.dmg = dmg;
+      w.mesh.visible = true; w.mesh.position.set(x, 0.05, z);
+    }
+
+        // 软分离，避免叠成一团
     const n = enemies.length;
     for (let i = 0; i < n; i++) {
       const a = enemies[i];
@@ -4782,10 +5058,15 @@
           e.barFill.material.color.setHex(hpR > 0.55 ? 0xff3b30 : hpR > 0.25 ? 0xff2020 : 0xff1010);
         }
       } else {
-        // 小狐狸 / 巨大狐王：左右摇摆着跑
+        // 小狐狸 / 狐王 / 新怪：左右摇摆跑动；dart 悬浮盘旋；coral 跳跃抬升
         e.phase += adt * (e.elite ? 4.2 : 5.8);
         const b = Math.abs(Math.sin(e.phase));
-        e.group.position.set(e.x, b * 0.16 * e.baseScale, e.z);
+        let lift = 0;
+        if (e.kind === 'elite_coral' && e.ai === 'hop') {
+          e.vy -= GRAVITY * adt; e.hopY = Math.max(0, e.hopY + e.vy * adt); lift = e.hopY;
+        }
+        const hover = e.kind === 'dart' ? 1.15 + Math.sin(e.phase * 0.8) * 0.15 : b * 0.16 * e.baseScale;
+        e.group.position.set(e.x, hover + lift, e.z);
         e.group.rotation.set(0, face, Math.sin(e.phase) * 0.07);
         e.group.scale.setScalar(S0);
         if (e.aura) { const k = 0.9 + Math.sin(worldTime * 4) * 0.12; e.aura.scale.set(2.3 * k, 2.3 * k, 1); }
@@ -5300,6 +5581,7 @@
     for (let i = 0; i < shocks.length; i++) { shocks[i].life = 0; shocks[i].mesh.visible = false; }
     for (let i = 0; i < sonicRings.length; i++) { sonicRings[i].active = false; sonicRings[i].waiting = 0; sonicRings[i].mesh.visible = false; }
     for (let i = 0; i < enemyOrbs.length; i++) { enemyOrbs[i].active = false; enemyOrbs[i].mesh.visible = false; }
+    for (let i = 0; i < waves.length; i++) { waves[i].active = false; waves[i].mesh.visible = false; }
     for (let i = 0; i < gems.length; i++) { gems[i].active = false; gems[i].mesh.visible = false; }
     for (let i = 0; i < resources.length; i++) { resources[i].active = false; resources[i].mesh.visible = false; }
     for (let i = 0; i < parts.length; i++) { parts[i].life = 0; parts[i].mesh.visible = false; }
@@ -6308,6 +6590,7 @@
     start: startGame, menu: backToMenu, pick: pickCard, finish: finishRun, jump: doJump, roll: doRoll, setModel: setPlayerModel, hit: hitEnemy,
     get boss() { return enemies.find(e => e.boss) || null; },
     get bgm() { return SFX.bgmState(); },
+    get laughDiag() { return SFX.laughDiag(); },
     get stingerLog() { return SFX.stingerLog; },
     useUlt: tryUlt, spawnPickup: (kind, x, z) => spawnPickup(kind, x, z, x != null),
     level2: startLevel2, melee: frogMelee, frogLevel: isFrogLevel,
@@ -6328,6 +6611,7 @@
     get boyBladeVis() { return boyBlades.map(b => b.g.visible); },
     get sonicRings() { return sonicRings; },
     get enemyOrbs() { return enemyOrbs; },
+    get waves() { return waves; },
     get blades() { return blades; },
     get boyBlades() { return boyBlades; },
     get playerRoot() { return playerRoot; }, get playerMesh() { return playerMesh; },
