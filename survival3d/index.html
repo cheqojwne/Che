@@ -639,7 +639,7 @@
   const BEST_KEY = 'survival3d-best-v1';
   const MUTE_KEY = 'survival3d-mute';
   const MODEL_KEY = 'survival3d-model-v1';
-  const GAME_VER = 'v1.34';          // 发布新版本时改这里：菜单会显示，旧缓存页面也会自动检测更新
+  const GAME_VER = 'v1.35';          // 发布新版本时改这里：菜单会显示，旧缓存页面也会自动检测更新
 
   // 跳跃手感
   const GRAVITY = 26;            // 重力加速度
@@ -956,7 +956,7 @@
     function ensureLaughBuf() {
       if (laughBuf || laughLoading) return;
       laughLoading = true; laughErr = '';
-      fetch('models/laugh.mp3?v=7').then(r => {
+      fetch('models/laugh.mp3?v=8').then(r => {
         if (!r.ok) throw new Error('HTTP ' + r.status);
         return r.arrayBuffer();
       }).then(ab => {
@@ -1088,8 +1088,8 @@
     }
 
     // ---- 背景音乐：循环 BGM + 一次性 stinger（独立 GainNode，复用同一 AudioContext）----
-    const BGM_FILES = { menu: 'models/bgm_menu.mp3?v=5', day: 'models/bgm_day.mp3?v=5', rain: 'models/bgm_rain.mp3?v=5', boss: 'models/bgm_boss.mp3?v=5' };
-    const STINGER_FILES = { levelup: 'models/stinger_levelup.mp3?v=5', win: 'models/stinger_win.mp3?v=5', lose: 'models/stinger_lose.mp3?v=5' };
+    const BGM_FILES = { menu: 'models/bgm_menu.mp3?v=6', day: 'models/bgm_day.mp3?v=6', rain: 'models/bgm_rain.mp3?v=6', boss: 'models/bgm_boss.mp3?v=6' };
+    const STINGER_FILES = { levelup: 'models/stinger_levelup.mp3?v=6', win: 'models/stinger_win.mp3?v=6', lose: 'models/stinger_lose.mp3?v=6' };
     const bgmBufs = {}, stingerBufs = {}, bgmLoading = {}, stingerLoading = {};
     const stingerFired = [];
     let curBgm = null;
@@ -1274,7 +1274,7 @@
   function ensureModelAssets() {
     if (window.__MODEL_ASSETS__) return Promise.resolve();
     if (!modelAssetsPromise) {
-      modelAssetsPromise = loadScript('./models3d.js?v=5', 8000)
+      modelAssetsPromise = loadScript('./models3d.js?v=6', 8000)
         .then(() => {})
         .catch(() => {});
     }
@@ -1313,8 +1313,8 @@
     const assets = window.__MODEL_ASSETS__ || {};
     if (!assets.girl && !assets.boy) return;
     await loadGLTF();
-    // 首屏只解码当前选中的角色；其余角色在菜单出来后后台补解，不阻塞进入游戏
-    await decodeModel(modelId);
+    // 当前角色解码完成后走 ensureModel：若场上还是程序化兜底，自动热替换为 GLB；其余角色后台补解
+    await ensureModel(modelId);
     for (const m of MODELS) {
       if (m.id !== modelId) decodeModel(m.id);
     }
@@ -5992,7 +5992,7 @@
             ${MODELS.map(m => `<button class="model-chip${m.id === modelId ? ' on' : ''}" type="button" data-model="${m.id}" title="${m.desc}">${modelChipSVG(m.id)}<span>${m.name}</span></button>`).join('')}
           </div>
         </div>
-        <div class="btn-row"><button class="btn" type="button" data-act="start">开始游戏</button></div>
+        <div class="btn-row"><button class="btn" type="button" data-act="start">开始游戏</button><button class="btn ghost" id="installPwaBtn" type="button" data-act="install" style="display:none">📲 安装到桌面</button></div>
         <div class="best">${bestLine()}</div>
         <div class="ver">版本 ${GAME_VER}</div>
         ${(IS_TOUCH && !IS_STANDALONE) ? `<div class="fullscreen-tip">${IS_IOS ? '📱 想全屏去掉地址栏：Safari 底部分享 → 添加到主屏幕，从桌面图标进入即为全屏。' : '📱 进入游戏后可点全屏按钮隐藏浏览器地址栏。'}</div>` : ''}
@@ -6005,6 +6005,7 @@
           <span class="touch-hint">拖动移动 · 右下角 跳跃 / 大招</span>
         </div>
       </div>`);
+    refreshInstallBtn();
   }
 
   function showPause() {
@@ -6359,6 +6360,7 @@
         startLevel2();
       } else if (act === 'resume') resumeGame();
       else if (act === 'menu') backToMenu();
+      else if (act === 'install') installPwa();
     });
     cardsEl.addEventListener('click', (e) => {
       const c = e.target.closest('.card'); if (!c) return;
@@ -7170,16 +7172,11 @@
   async function boot() {
     checkFreshVersion();
     try {
-      // 引擎脚本与内嵌模型 base64 脚本并行加载，不互相阻塞
-      await Promise.all([loadThree(), ensureModelAssets()]);
+      // 只等 3D 引擎；角色 GLB base64 模型库移出首屏关键路径（见后台 loadPlayerModels）
+      await loadThree();
     } catch (err) {
       fail('3D 引擎加载失败，请检查网络后点下面按钮重试');
       return;
-    }
-    try {
-      await loadPlayerModels();
-    } catch (err) {
-      console.warn('3D models unavailable, using built-in fallback', err);
     }
     try {
       initGame();
@@ -7188,9 +7185,35 @@
       fail('3D 场景初始化失败：' + (err && err.message ? err.message : err));
       return;
     }
+    loadingEl.classList.add('hidden');
+    // 角色 GLB 模型库：首屏不下载、不解析，进入游戏后空闲后台拉取；到了按现有逻辑热替换程序化造型
+    setTimeout(() => { loadPlayerModels().catch((err) => console.warn('3D models unavailable, using built-in fallback', err)); }, 300);
     // Boss 170 秒后才登场，进入游戏后后台懒加载其 GLB，不阻塞首屏
     loadBossGlbTemplate();
-    loadingEl.classList.add('hidden');
+  }
+  // ---- PWA 安装：捕获安卓 Chrome/Edge 安装提示，菜单展示"安装到桌面"按钮 ----
+  let deferredInstallPrompt = null;
+  let pwaInstallDone = false;
+  window.addEventListener('beforeinstallprompt', (e) => {
+    e.preventDefault();
+    deferredInstallPrompt = e;
+    refreshInstallBtn();
+  });
+  window.addEventListener('appinstalled', () => {
+    pwaInstallDone = true;
+    deferredInstallPrompt = null;
+    refreshInstallBtn();
+  });
+  function refreshInstallBtn() {
+    const btn = document.getElementById('installPwaBtn');
+    if (!btn) return;
+    btn.style.display = (deferredInstallPrompt && !pwaInstallDone && !IS_STANDALONE) ? '' : 'none';
+  }
+  async function installPwa() {
+    if (!deferredInstallPrompt) return;
+    try { await deferredInstallPrompt.prompt(); await deferredInstallPrompt.userChoice; } catch (e) {}
+    deferredInstallPrompt = null;
+    refreshInstallBtn();
   }
   // 注册离线缓存 Service Worker（file:// 不注册；https 与 localhost 可用）
   if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
