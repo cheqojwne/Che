@@ -620,7 +620,7 @@
   </div>
 
 <!-- 第二关地图 v2（程序化地形模块，由 buildLevel2Deco / terrainH / update 调用） -->
-<script src="./map2.js?v=2"></script>
+<script src="./map2.js?v=3"></script>
 <!-- models3d.js（内嵌角色 GLB base64）改为进游戏前按需异步注入，不再阻塞首屏解析与引擎加载 -->
 <script>
 (() => {
@@ -641,7 +641,7 @@
   const BEST_KEY = 'survival3d-best-v1';
   const MUTE_KEY = 'survival3d-mute';
   const MODEL_KEY = 'survival3d-model-v1';
-  const GAME_VER = 'v1.36';          // 发布新版本时改这里：菜单会显示，旧缓存页面也会自动检测更新
+  const GAME_VER = 'v1.38';          // 发布新版本时改这里：菜单会显示，旧缓存页面也会自动检测更新
 
   // 跳跃手感
   const GRAVITY = 26;            // 重力加速度
@@ -2431,7 +2431,17 @@
     if (window.MAP2 && window.MAP2.build && THREE) {
       MAP2.build({
         THREE: THREE, group: level2Group, rnd: rnd, waterPools: waterPools,
-        getEnv: function () { return { grd: PAL.grd, wat: PAL.wat, rain: weather.rain }; }
+        renderer: (typeof renderer !== 'undefined' ? renderer : null),
+        sun: (typeof sun !== 'undefined' ? sun : null),
+        touch: (typeof IS_TOUCH !== 'undefined' ? IS_TOUCH : false),
+        getEnv: function () {
+          return {
+            grd: PAL.grd, wat: PAL.wat, rain: weather.rain, wet: weather.wet, flash: weather.flash,
+            top: PAL.top, mid: PAL.mid, bot: PAL.bot, glow: PAL.glow, light: PAL.light,
+            hs: PAL.hs, hg: PAL.hg, amb: PAL.amb, star: PAL.star,
+            sun: sunDirV, moon: moonDirV, fog: (scene && scene.fog) ? scene.fog : null
+          };
+        }
       });
       craftStation.x = 0; craftStation.z = -8; craftStation.active = true;
       return;
@@ -6471,7 +6481,7 @@
             ${MODELS.map(m => `<button class="model-chip${m.id === modelId ? ' on' : ''}" type="button" data-model="${m.id}" title="${m.desc}">${modelChipSVG(m.id)}<span>${m.name}</span></button>`).join('')}
           </div>
         </div>
-        <div class="btn-row"><button class="btn" type="button" data-act="start">开始游戏</button><button class="btn ghost" id="installPwaBtn" type="button" data-act="install" style="display:none">📲 安装到桌面</button></div>
+        <div class="btn-row"><button class="btn" type="button" data-act="start">开始第一关</button><button class="btn ghost" type="button" data-act="level2" title="不用先打通第一关，直接进入第二关（开放大地图 · 小奶蛙）">跳过第一关 · 直接进第二关</button><button class="btn ghost" id="installPwaBtn" type="button" data-act="install" style="display:none">📲 安装到桌面</button></div>
         <div class="best">${bestLine()}</div>
         <div class="ver">版本 ${GAME_VER}</div>
         ${(IS_TOUCH && !IS_STANDALONE) ? `<div class="fullscreen-tip">${IS_IOS ? '📱 想全屏去掉地址栏：Safari 底部分享 → 添加到主屏幕，从桌面图标进入即为全屏。' : '📱 进入游戏后可点全屏按钮隐藏浏览器地址栏。'}</div>` : ''}
@@ -6839,6 +6849,7 @@
         startGame();
       } else if (act === 'level2') {
         SFX.unlock();
+        tryFullscreenLandscape();
         startLevel2();
       } else if (act === 'resume') resumeGame();
       else if (act === 'menu') backToMenu();
@@ -7002,12 +7013,12 @@
   const WEATHER_SHADER = {
     uniforms: {
       tDiffuse: { value: null },
-      uTime: { value: 0 }, uRain: { value: 0 }, uFlash: { value: 0 }, uNight: { value: 0 }, uAspect: { value: 1.6 }
+      uTime: { value: 0 }, uRain: { value: 0 }, uFlash: { value: 0 }, uNight: { value: 0 }, uAspect: { value: 1.6 }, uGrade: { value: 0 }
     },
     vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
     fragmentShader: `
       uniform sampler2D tDiffuse;
-      uniform float uTime, uRain, uFlash, uNight, uAspect;
+      uniform float uTime, uRain, uFlash, uNight, uAspect, uGrade;
       varying vec2 vUv;
       float hash(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
       float noise(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
@@ -7068,6 +7079,29 @@
         }
         // 闪电：整屏冷白闪 + 条状纹理
         col += vec3(0.72, 0.80, 1.0) * uFlash * uRain * (0.05 + 0.15 * noise(uv * vec2(36.0, 9.0) + uTime * 5.0));
+        // ---- 最终调色（地图 v3，MAP2.tunePost 驱动 uGrade）：lift/gamma/gain + 分离色调 + 对比/饱和 + 颗粒 ----
+        if (uGrade > 0.001) {
+          vec3 gc = col;
+          gc *= vec3(1.01, 1.0, 0.98);
+          gc += vec3(0.004, 0.003, 0.012);
+          float gl = dot(gc, vec3(0.2126, 0.7152, 0.0722));
+          float gsh = smoothstep(0.34, 0.02, gl);
+          float ghi = smoothstep(0.52, 0.98, gl);
+          vec3 gShadow = gc * vec3(0.86, 0.93, 1.13) + vec3(0.010, 0.008, 0.030);
+          vec3 gHigh = gc * vec3(1.06, 1.0, 0.92) + vec3(0.022, 0.013, 0.0);
+          gc = mix(gc, gShadow, gsh * 0.48);
+          gc = mix(gc, gHigh, ghi * 0.42);
+          gc = (gc - 0.40) * 1.04 + 0.40;
+          float gl2 = dot(gc, vec3(0.2126, 0.7152, 0.0722));
+          float gchroma = max(gc.r, max(gc.g, gc.b)) - min(gc.r, min(gc.g, gc.b));
+          float gkeep = smoothstep(0.10, 0.42, gchroma);
+          float gsat = mix(0.95, 1.08, ghi) + gkeep * 0.05;
+          gc = mix(vec3(gl2), gc, gsat);
+          float gr = hash(uv * vec2(1733.0, 997.0) + fract(uTime * 0.61) * 37.0) - 0.5;
+          gc += gr * 0.028 * (1.0 - 0.55 * gl2);
+          gc = min(gc, vec3(0.965));
+          col = mix(col, clamp(gc, 0.0, 1.0), uGrade);
+        }
         gl_FragColor = vec4(col, 1.0);
       }
     `
@@ -7472,6 +7506,7 @@
         const wu = post.weatherPass.uniforms;
         wu.uTime.value = worldTime; wu.uRain.value = rain; wu.uFlash.value = flash;
         wu.uNight.value = 1 - dayl; wu.uAspect.value = camera.aspect;
+        if (window.MAP2 && MAP2.tunePost) MAP2.tunePost(wu, { level: level, night: 1 - dayl, rain: rain });
       }
     }
   }

@@ -2,7 +2,7 @@
  * 策略：HTML/导航 network-first（保证更新及时，离线再用缓存）；同源静态资源 stale-while-revalidate（缓存优先、后台更新）。
  * 发布新版本时 bump CACHE 版本号，activate 阶段自动清理旧缓存。
  */
-const CACHE = 's3d-v1.36';
+const CACHE = 's3d-v1.38';
 const CORE = [
   './index.html',
   './map2.js',

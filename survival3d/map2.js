@@ -22,7 +22,7 @@
  *       [HDRI]  程序化 HDRI 天空光：按 11 个昼夜关键帧解析天空函数，逐像素反射 + 天空漫射补光
  *       [阴影]  阴影贴图 1024→2048（桌面高配），bias / normalBias 重调
  *
- * 档位：桌面默认 high；触屏默认 low（P0 only），触屏且 8 核+8G 内存且支持时 high。
+ * 档位：桌面默认 high（P0+P1）；触屏默认 low（仅 P0，Lambert 回退）。
  *       可用 window.__MAP2_TIER__ = 'high' | 'low' 强制（在进入第二关前设置）。
  *
  * 对外接口（window.MAP2）：
@@ -81,13 +81,13 @@
   var COL = {
     meadowA: C(0x366b56), meadowB: C(0x4a8063), meadowDry: C(0x77895d),
     jungleA: C(0x234c3f), jungleB: C(0x33634c), jungleSoil: C(0x2c3a34),
-    snowA: C(0xa3adc2), snowB: C(0x8f9ab2), snowC: C(0x97a2bb),
+    snowA: C(0x8792a8), snowB: C(0x76829b), snowC: C(0x7f8ba5),
     rockA: C(0x7f7a86), rockB: C(0x938d98), rockGrass: C(0x5a7a60), rockDark: C(0x655f72),
     camp: C(0x48795f),
     trail: C(0xb28f67), trailD: C(0x8f7252),
     sand: C(0x93886f), wet: C(0x66604f), bed: C(0x4d5e5c),
     mRockA: C(0x565078), mRockB: C(0x726b8e), mRockC: C(0x8a82a8),
-    mForest: C(0x2f5349), mSnow: C(0xaeb9cd), mSnowBlue: C(0x8490ac)
+    mForest: C(0x2f5349), mSnow: C(0x93a0b6), mSnowBlue: C(0x7a86a2)
   };
 
   /* ======================================================================
@@ -380,23 +380,48 @@
   /* ======================================================================
    *  纹理
    * ====================================================================== */
+  // 地表细节贴图：低频可平铺值噪声（柔和土色斑驳，替代高频笔触 —— 高频细线在掠射角会出摩尔纹）
+  var ANISO = 1;
   function makeDetailTex(T) {
-    var S = 128, c = document.createElement('canvas'); c.width = c.height = S;
+    var S = 128;
+    var c = document.createElement('canvas'); c.width = c.height = S;
     var g = c.getContext('2d');
-    g.fillStyle = '#f3f3f3'; g.fillRect(0, 0, S, S);
-    for (var i = 0; i < 1500; i++) {
-      var x = Math.random() * S, y = Math.random() * S, l = 1 + Math.random() * 4, a = Math.random() * Math.PI;
-      var dark = Math.random() < 0.55;
-      g.strokeStyle = dark ? 'rgba(38,46,68,0.10)' : 'rgba(255,255,255,0.17)';
-      g.lineWidth = 0.8 + Math.random() * 0.8;
-      g.beginPath(); g.moveTo(x, y); g.lineTo(x + Math.cos(a) * l, y + Math.sin(a) * l); g.stroke();
+    var img = g.createImageData(S, S);
+    var seed = 987654321;
+    var rr = function () { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 4294967296; };
+    var octs = [{ n: 8, a: 0.46 }, { n: 16, a: 0.34 }, { n: 32, a: 0.20 }];
+    var grids = [];
+    for (var k = 0; k < octs.length; k++) {
+      var nn = octs[k].n, gr = new Float32Array(nn * nn);
+      for (var q = 0; q < nn * nn; q++) gr[q] = rr();
+      grids.push(gr);
     }
-    for (var k = 0; k < 260; k++) {
-      g.fillStyle = Math.random() < 0.5 ? 'rgba(30,40,60,0.10)' : 'rgba(255,255,255,0.14)';
-      g.beginPath(); g.arc(Math.random() * S, Math.random() * S, 0.6 + Math.random() * 1.6, 0, 6.283); g.fill();
+    var samp = function (gr, n, u, v) {
+      var x = u * n, y = v * n;
+      var x0 = Math.floor(x), y0 = Math.floor(y);
+      var fx = x - x0, fy = y - y0;
+      fx = fx * fx * (3 - 2 * fx); fy = fy * fy * (3 - 2 * fy);
+      var x1 = (x0 + 1) % n, y1 = (y0 + 1) % n;
+      x0 = ((x0 % n) + n) % n; y0 = ((y0 % n) + n) % n;
+      var a = gr[y0 * n + x0], b = gr[y0 * n + x1];
+      var c2 = gr[y1 * n + x0], d = gr[y1 * n + x1];
+      var ab = a + (b - a) * fx, cd = c2 + (d - c2) * fx;
+      return ab + (cd - ab) * fy;
+    };
+    for (var y = 0; y < S; y++) {
+      for (var x2 = 0; x2 < S; x2++) {
+        var u = x2 / S, v = y / S, s = 0;
+        for (var o = 0; o < octs.length; o++) s += octs[o].a * samp(grids[o], octs[o].n, u, v);
+        var val = Math.round(clamp(0.905 + s * 0.115, 0, 1) * 255);
+        var iv = (y * S + x2) * 4;
+        img.data[iv] = img.data[iv + 1] = img.data[iv + 2] = val; img.data[iv + 3] = 255;
+      }
     }
+    g.putImageData(img, 0, 0);
     var t = ownTex(new T.CanvasTexture(c));
     t.wrapS = t.wrapT = T.RepeatWrapping; t.repeat.set(46, 46);
+    t.magFilter = T.LinearFilter; t.minFilter = T.LinearMipmapLinearFilter; t.generateMipmaps = true;
+    t.anisotropy = ANISO;
     return t;
   }
 
@@ -438,6 +463,7 @@
     var t = ownTex(new T.DataTexture(data, S, S, T.RGBAFormat));
     t.wrapS = t.wrapT = T.RepeatWrapping;
     t.magFilter = T.LinearFilter; t.minFilter = T.LinearMipmapLinearFilter; t.generateMipmaps = true;
+    t.anisotropy = ANISO;
     t.needsUpdate = true;
     return t;
   }
@@ -465,6 +491,7 @@
     var t = ownTex(new T.DataTexture(data, S, S, T.RGBAFormat));
     t.wrapS = t.wrapT = T.RepeatWrapping;
     t.magFilter = T.LinearFilter; t.minFilter = T.LinearMipmapLinearFilter; t.generateMipmaps = true;
+    t.anisotropy = ANISO;
     t.needsUpdate = true;
     return t;
   }
@@ -559,7 +586,13 @@
     'uniform vec3 uM2SunDir; uniform vec3 uM2SunGlow; uniform vec3 uM2SunCol;',
     'uniform float uM2Day; uniform float uM2Night; uniform float uM2Rain;',
     'uniform float uM2Spec; uniform float uM2F0; uniform float uM2Irr;',
-    'uniform float uSssAmt; uniform vec3 uSssTint;'
+    'uniform float uSssAmt; uniform vec3 uSssTint;',
+    'uniform vec2 uM2NFade;'
+  ].join('\n');
+
+  // 法线贴图按距离衰减：近处保留微观起伏，远处回到几何法线（掠射角不再出现波纹条带）
+  var PHONG_NFADE = [
+    '  normal = normalize( mix( normal, normalize( vNormal ), smoothstep( uM2NFade.x, uM2NFade.y, length( vViewPosition ) ) ) );'
   ].join('\n');
 
   var PHONG_BODY = [
@@ -606,8 +639,11 @@
       shader.uniforms.uSssAmt = { value: sss ? sss[0] : 0.0 };
       var tint = sss ? sss[1] : [1, 1, 1];
       shader.uniforms.uSssTint = { value: new T.Vector3(tint[0], tint[1], tint[2]) };
+      var nf = cfg.nfade || [14, 40];
+      shader.uniforms.uM2NFade = { value: new T.Vector2(nf[0], nf[1]) };
       shader.fragmentShader = shader.fragmentShader
         .replace('#include <common>', '#include <common>\n' + PHONG_PARS)
+        .replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\n' + PHONG_NFADE)
         .replace('#include <lights_fragment_end>', '#include <lights_fragment_end>\n' + PHONG_BODY);
     };
     return m;
@@ -617,9 +653,9 @@
   var KIND_CFG = {
     leaf: { spec: 0.06, f0: 0.028, irr: 0.05 },
     flower: { spec: 0.07, f0: 0.03, irr: 0.05 },
-    snow: { spec: 0.22, f0: 0.05, irr: 0.085 },
-    ice: { spec: 0.50, f0: 0.06, irr: 0.07 },
-    rock: { spec: 0.16, f0: 0.04, irr: 0.06 },
+    snow: { spec: 0.15, f0: 0.05, irr: 0.06 },
+    ice: { spec: 0.24, f0: 0.05, irr: 0.02 },
+    rock: { spec: 0.12, f0: 0.04, irr: 0.045 },
     wood: { spec: 0.03, f0: 0.03, irr: 0.035 }
   };
   function makePropMat(T, kind, hex, o) {
@@ -820,10 +856,10 @@
     if (HIGH) {
       terrainMat = ownMat(new T.MeshPhongMaterial({
         vertexColors: true, map: detailTex,
-        normalMap: detailNormal, normalScale: new T.Vector2(0.5, 0.5),
+        normalMap: detailNormal, normalScale: new T.Vector2(0.24, 0.24),
         specularMap: detailSpec, specular: new T.Color(0x5d6b80), shininess: 22
       }));
-      patchPhong(T, terrainMat, { spec: 0.12, f0: 0.03, irr: 0.045 });
+      patchPhong(T, terrainMat, { spec: 0.09, f0: 0.03, irr: 0.02, nfade: [9, 26] });
     } else {
       terrainMat = ownMat(new T.MeshLambertMaterial({ vertexColors: true, map: detailTex }));
     }
@@ -890,9 +926,9 @@
     '  vec3 sky = mix( uBot, uMid, smoothstep( 0.0, 0.24, ry ) );',
     '  sky = mix( sky, uTop, smoothstep( 0.20, 0.72, ry ) );',
     '  float sd = max( dot( R, uSunDir ), 0.0 );',
-    '  sky += uGlow * ( pow( sd, 64.0 ) * 1.25 + pow( sd, 10.0 ) * 0.16 );',
-    '  vec3 wcol = uWat * ( 0.5 + 0.5 * vCol ) * ( 0.62 + 0.55 * a0 );',
-    '  float rf = clamp( uReflK * ( fres + 0.07 ), 0.0, 0.92 );',
+    '  sky += uGlow * ( pow( sd, 64.0 ) * 0.85 + pow( sd, 10.0 ) * 0.12 );',
+    '  vec3 wcol = uWat * ( 0.5 + 0.5 * vCol ) * ( 0.70 + 0.50 * a0 );',
+    '  float rf = clamp( uReflK * ( fres + 0.07 ), 0.0, 0.78 );',
     '  vec3 col = mix( wcol, sky, rf );',
     '  float gl = pow( sd, 18.0 ) * ( 0.35 + 0.65 * pow( a0, 2.0 ) );',
     '  col += uSunCol * gl * uSpecK * ( 0.35 + 0.65 * ( 1.0 - uNight ) );',
@@ -924,8 +960,10 @@
     var wc = makeWaterCanvas();
     flowTex = ownTex(new T.CanvasTexture(wc));
     flowTex.wrapS = flowTex.wrapT = T.RepeatWrapping;
+    flowTex.anisotropy = ANISO;
     stillTex = ownTex(new T.CanvasTexture(wc));
     stillTex.wrapS = stillTex.wrapT = T.RepeatWrapping;
+    stillTex.anisotropy = ANISO;
 
     WU = {
       uTime: { value: 0 }, uWat: { value: new T.Color(0x53c4cf) },
@@ -961,7 +999,7 @@
     sgeo.setAttribute('color', new T.Float32BufferAttribute(col, 3));
     sgeo.setIndex(idx);
     sgeo.computeVertexNormals();
-    streamMat = makeWaterMat(T, flowTex, { flow: 0.36, ripple: 0.55, bump: 2.4, opacity: 0.90, refl: 0.55, spec: 1.05, scale: 1.0 });
+    streamMat = makeWaterMat(T, flowTex, { flow: 0.36, ripple: 0.55, bump: 2.4, opacity: 0.90, refl: 0.40, spec: 1.0, scale: 1.0 });
     var sMesh = new T.Mesh(sgeo, streamMat);
     sMesh.frustumCulled = false; sMesh.renderOrder = 2;
     parent.add(sMesh);
@@ -986,7 +1024,7 @@
     pgeo.setAttribute('color', new T.Float32BufferAttribute(pcol, 3));
     pgeo.setIndex(pidx);
     pgeo.computeVertexNormals();
-    stillMat = makeWaterMat(T, stillTex, { flow: 0.035, ripple: 0.30, bump: 1.5, opacity: 0.86, refl: 0.64, spec: 0.8, scale: 0.62 });
+    stillMat = makeWaterMat(T, stillTex, { flow: 0.035, ripple: 0.30, bump: 1.5, opacity: 0.88, refl: 0.46, spec: 0.8, scale: 0.62 });
     var pMesh = new T.Mesh(pgeo, stillMat);
     pMesh.frustumCulled = false; pMesh.renderOrder = 2;
     parent.add(pMesh);
@@ -1008,7 +1046,7 @@
     igeo.setIndex(iidx);
     igeo.computeVertexNormals();
     if (HIGH) {
-      iceMat = makePropMat(T, 'ice', 0xffffff, { emissive: 0x0a1a2a, spec: 0x8fc8f0, shin: 90, sss: [0.35, [0.42, 0.70, 1.0]] });
+      iceMat = makePropMat(T, 'ice', 0xb9cfe2, { emissive: 0x06121c, spec: 0x6fa8d0, shin: 70, sss: [0.20, [0.42, 0.70, 1.0]] });
       iceMat.transparent = true; iceMat.opacity = 0.93; iceMat.side = T.DoubleSide;
     } else {
       iceMat = ownMat(new T.MeshLambertMaterial({ vertexColors: true, emissive: 0x0a1a2a, transparent: true, opacity: 0.93, side: T.DoubleSide }));
@@ -1229,15 +1267,15 @@
       trunk:   { geo: flat(T, new T.CylinderGeometry(0.16, 0.27, 1.6, 6), 0.56, 1.0), mat: PM('wood', 0x5d4637), cast: true },
       jTrunk:  { geo: flat(T, new T.CylinderGeometry(0.2, 0.32, 3.0, 7), 0.54, 1.0), mat: PM('wood', 0x4c3d36), cast: true },
       cSnowLow:{ geo: flat(T, new T.ConeGeometry(1.0, 1.9, 7), 0.58, 1.02), mat: PM('leaf', 0x33605b, { sss: [0.20, [0.72, 0.86, 1.02]], spec: 0x16242c, shin: 16 }), cast: true },
-      cSnowMid:{ geo: flat(T, new T.ConeGeometry(1.0, 1.9, 7), 0.60, 1.02), mat: PM('snow', 0x8fb0b6, { nrm: 0.35, sss: [0.22, [0.80, 0.92, 1.06]], spec: 0x3f5069, shin: 24 }), cast: true },
-      cSnowTop:{ geo: flat(T, new T.ConeGeometry(1.0, 1.9, 7), 0.62, 1.02), mat: PM('snow', 0xd8e1ec, { nrm: 0.35, sss: [0.26, [0.80, 0.92, 1.06]], spec: 0x3f5069, shin: 26 }), cast: true },
+      cSnowMid:{ geo: flat(T, new T.ConeGeometry(1.0, 1.9, 7), 0.60, 1.02), mat: PM('snow', 0x6f929a, { nrm: 0.35, sss: [0.16, [0.80, 0.92, 1.06]], spec: 0x3a4a62, shin: 22 }), cast: true },
+      cSnowTop:{ geo: flat(T, new T.ConeGeometry(1.0, 1.9, 7), 0.62, 1.02), mat: PM('snow', 0xa4b0c2, { nrm: 0.35, sss: [0.18, [0.80, 0.92, 1.06]], spec: 0x3a4a62, shin: 24 }), cast: true },
       cGreenLow:{ geo: flat(T, new T.ConeGeometry(1.0, 1.9, 7), 0.56, 1.0), mat: PM('leaf', 0x2e5d52, { sss: [0.30, [0.86, 1.12, 0.82]], spec: 0x0d1411, shin: 9 }), cast: true },
       cGreenMid:{ geo: flat(T, new T.ConeGeometry(1.0, 1.9, 7), 0.58, 1.0), mat: PM('leaf', 0x3a7161, { sss: [0.36, [0.90, 1.16, 0.82]], spec: 0x0d1411, shin: 9 }), cast: true },
       cGreenTop:{ geo: flat(T, new T.ConeGeometry(1.0, 1.9, 7), 0.60, 1.0), mat: PM('leaf', 0x4a846f, { sss: [0.42, [0.94, 1.20, 0.84]], spec: 0x0d1411, shin: 9 }), cast: true },
       bLeaf1:  { geo: flat(T, new T.IcosahedronGeometry(1, 1), 0.56, 1.0), mat: PM('leaf', 0x4b8a63, { sss: [0.55, [1.04, 1.22, 0.82]], spec: 0x0d1411, shin: 9 }), cast: true },
       bLeaf2:  { geo: flat(T, new T.IcosahedronGeometry(1, 1), 0.54, 1.0), mat: PM('leaf', 0x3f7d5b, { sss: [0.52, [1.00, 1.20, 0.80]], spec: 0x0d1411, shin: 9 }), cast: true },
-      bPink1:  { geo: flat(T, new T.IcosahedronGeometry(1, 1), 0.58, 1.0), mat: PM('flower', 0xffb0d2, { sss: [0.58, [1.22, 0.96, 1.06]], spec: 0x1a1216, shin: 10 }), cast: true },
-      bPink2:  { geo: flat(T, new T.IcosahedronGeometry(1, 1), 0.56, 1.0), mat: PM('flower', 0xff94c2, { sss: [0.56, [1.20, 0.94, 1.06]], spec: 0x1a1216, shin: 10 }), cast: true },
+      bPink1:  { geo: flat(T, new T.IcosahedronGeometry(1, 1), 0.58, 1.0), mat: PM('flower', 0xf2a3c6, { sss: [0.58, [1.22, 0.96, 1.06]], spec: 0x1a1216, shin: 10 }), cast: true },
+      bPink2:  { geo: flat(T, new T.IcosahedronGeometry(1, 1), 0.56, 1.0), mat: PM('flower', 0xe98ab8, { sss: [0.56, [1.20, 0.94, 1.06]], spec: 0x1a1216, shin: 10 }), cast: true },
       bJungle1:{ geo: flat(T, new T.IcosahedronGeometry(1, 1), 0.54, 1.0), mat: PM('leaf', 0x2f7b5a, { sss: [0.50, [0.92, 1.22, 0.84]], spec: 0x0d1411, shin: 8 }), cast: true },
       bJungle2:{ geo: flat(T, new T.IcosahedronGeometry(1, 1), 0.52, 1.0), mat: PM('leaf', 0x27674f, { sss: [0.48, [0.90, 1.20, 0.82]], spec: 0x0d1411, shin: 8 }), cast: true },
       bJungle3:{ geo: flat(T, new T.IcosahedronGeometry(1, 1), 0.56, 1.0), mat: PM('leaf', 0x3d8f66, { sss: [0.54, [0.96, 1.24, 0.86]], spec: 0x0d1411, shin: 8 }), cast: true },
@@ -1252,15 +1290,15 @@
       flW:     { geo: null, mat: PM('flower', 0xfff1dc, { sss: [0.60, [1.08, 1.08, 1.04]], spec: 0x1a1812, shin: 10 }), cast: false },
       rockA:   { geo: flat(T, new T.DodecahedronGeometry(1, 0), 0.58, 1.0), mat: PM('rock', 0x8b8078, { nrm: 0.9, spec: 0x2b303b, shin: 22 }), cast: true },
       rockB:   { geo: null, mat: PM('rock', 0x776f86, { nrm: 0.9, spec: 0x2b303b, shin: 22 }), cast: true },
-      rockSnow:{ geo: null, mat: PM('snow', 0xb9c4d6, { nrm: 0.5, spec: 0x46566e, shin: 26 }), cast: true },
+      rockSnow:{ geo: null, mat: PM('snow', 0x9ca8bd, { nrm: 0.5, spec: 0x46566e, shin: 26 }), cast: true },
       rockDark:{ geo: null, mat: PM('rock', 0x5b586e, { nrm: 0.9, spec: 0x22262f, shin: 20 }), cast: true },
       rockStream:{ geo: null, mat: PM('rock', 0x5f6b6c, { nrm: 0.7, spec: 0x394650, shin: 34 }), cast: false },
-      moundW:  { geo: flat(T, new T.IcosahedronGeometry(1, 1), 0.72, 1.0), mat: PM('snow', 0xbcc6d8, { nrm: 0.35 }), cast: false },
-      moundB:  { geo: null, mat: PM('snow', 0xa6b3ca, { nrm: 0.35 }), cast: false },
+      moundW:  { geo: flat(T, new T.IcosahedronGeometry(1, 1), 0.72, 1.0), mat: PM('snow', 0x9dabc0, { nrm: 0.35 }), cast: false },
+      moundB:  { geo: null, mat: PM('snow', 0x8b98b2, { nrm: 0.35 }), cast: false },
       mushC:   { geo: makeMushGeo(T), mat: PM('basic', 0x8ff0ff), cast: false },
       mushP:   { geo: null, mat: PM('basic', 0xff9fe0), cast: false },
       mushY:   { geo: null, mat: PM('basic', 0xffe08a), cast: false },
-      ice:     { geo: flat(T, new T.OctahedronGeometry(0.4, 0), 0.76, 1.0), mat: PM('ice', 0xcfeaf8, { emissive: 0x234a66, spec: 0x9cd6ff, shin: 96, sss: [0.42, [0.42, 0.70, 1.0]] }), cast: false },
+      ice:     { geo: flat(T, new T.OctahedronGeometry(0.4, 0), 0.76, 1.0), mat: PM('ice', 0xa4c8e0, { emissive: 0x122c40, spec: 0x86bfe8, shin: 84, sss: [0.24, [0.42, 0.70, 1.0]] }), cast: false },
       pillar:  { geo: makePillarGeo(T), mat: PM('rock', 0x8a83a6, { nrm: 0.85, spec: 0x30343f, shin: 22 }), cast: true },
       altar:   { geo: flat(T, new T.CylinderGeometry(1.15, 0.95, 0.32, 7), 0.6, 1.0), mat: PM('rock', 0x7c7698, { nrm: 0.85, spec: 0x30343f, shin: 22 }), cast: true },
       log:     { geo: flat(T, new T.CylinderGeometry(0.17, 0.21, 1.15, 6).rotateZ(Math.PI / 2), 0.58, 1.0), mat: PM('wood', 0x6b4a33), cast: false },
@@ -1504,33 +1542,33 @@
     // 火星（篝火）
     for (var i = 0; i < 26; i++) {
       var hex = i % 3 === 0 ? 0xffe08a : (i % 3 === 1 ? 0xffa64d : 0xff6a2a);
-      P(add, 0, FIRE.x + (RND() - 0.5) * 0.3, 0.25, FIRE.z + (RND() - 0.5) * 0.3, hex, rndR(0.10, 0.20), rndR(0.75, 1.0));
+      P(add, 0, FIRE.x + (RND() - 0.5) * 0.3, 0.25, FIRE.z + (RND() - 0.5) * 0.3, hex, rndR(0.035, 0.062), rndR(0.75, 1.0));
     }
     // 光尘（营地光锥附近）
     var dust = scatter(30, 0, 180, 1, 11, 0.5, 0.0, 600);
     for (var d = 0; d < dust.length; d++) {
-      P(add, 2, dust[d][0], rndR(0.25, 2.6), dust[d][1], 0xffd9a0, rndR(0.05, 0.10), rndR(0.35, 0.7));
+      P(add, 2, dust[d][0], rndR(0.25, 2.6), dust[d][1], 0xffd9a0, rndR(0.028, 0.05), rndR(0.35, 0.7));
     }
     // 萤火虫（丛林 + 草原 + 湖边）
     var ff = scatter(18, 98, 42, 16, 76, 0.6, 0.0, 1200).concat(scatter(12, 181, 30, 12, 74, 0.6, 0.0, 900));
     for (var f = 0; f < ff.length; f++) {
-      P(add, 1, ff[f][0], rndR(0.5, 2.1), ff[f][1], (f % 2) ? 0xd8ff8a : 0xfff3a0, rndR(0.14, 0.24), rndR(0.75, 1.0));
+      P(add, 1, ff[f][0], rndR(0.5, 2.1), ff[f][1], (f % 2) ? 0xd8ff8a : 0xfff3a0, rndR(0.07, 0.115), rndR(0.75, 1.0));
     }
     for (var lf = 0; lf < 6; lf++) {
       var la = RND() * 6.283, lr = 2 + RND() * 5.5;
-      P(add, 1, 26 + Math.cos(la) * lr, rndR(0.5, 1.6), 54 + Math.sin(la) * lr, 0xd8ff8a, rndR(0.14, 0.22), 0.9);
+      P(add, 1, 26 + Math.cos(la) * lr, rndR(0.5, 1.6), 54 + Math.sin(la) * lr, 0xd8ff8a, rndR(0.07, 0.10), 0.9);
     }
     // 丛林落叶
     var lv = scatter(34, 98, 44, 17, 76, 0.8, 0.0, 2200);
     var lvCols = [0x7fbf63, 0xb8d06a, 0x4f9a5e, 0x9fcf74];
     for (var k = 0; k < lv.length; k++) {
-      P(norm, 3, lv[k][0], heightAt(lv[k][0], lv[k][1]) + rndR(4.6, 8.6), lv[k][1], lvCols[k % 4], rndR(0.20, 0.30), rndR(0.55, 0.85));
+      P(norm, 3, lv[k][0], heightAt(lv[k][0], lv[k][1]) + rndR(4.6, 8.6), lv[k][1], lvCols[k % 4], rndR(0.13, 0.20), rndR(0.55, 0.85));
     }
     // 草原花瓣
     var pt = scatter(30, 181, 30, 10, 76, 0.8, 0.0, 2000);
     var ptCols = [0xffc3dd, 0xfff0f4, 0xffe08a, 0xff9ec8];
     for (var k2 = 0; k2 < pt.length; k2++) {
-      P(norm, 4, pt[k2][0], heightAt(pt[k2][0], pt[k2][1]) + rndR(2.4, 4.6), pt[k2][1], ptCols[k2 % 4], rndR(0.14, 0.22), rndR(0.55, 0.82));
+      P(norm, 4, pt[k2][0], heightAt(pt[k2][0], pt[k2][1]) + rndR(2.4, 4.6), pt[k2][1], ptCols[k2 % 4], rndR(0.09, 0.14), rndR(0.55, 0.82));
     }
     // 湖面 / 溪面薄雾
     for (var m = 0; m < 14; m++) {
@@ -1756,12 +1794,10 @@
     var q = '';
     try { q = String((window.__MAP2_TIER__ || '')).toLowerCase(); } catch (e) {}
     if (q !== 'high' && q !== 'low') {
-      if (!TOUCH) q = 'high';
-      else {
-        var cores = (typeof navigator !== 'undefined' && navigator.hardwareConcurrency) || 4;
-        var mem = (typeof navigator !== 'undefined' && navigator.deviceMemory) || 4;
-        q = (cores >= 8 && mem >= 8) ? 'high' : 'low';
-      }
+      // 桌面默认高配档（Phong + 法线 + HDRI 天空光 + 2048 阴影）；
+      // 触屏一律默认低配档（P0 全保留：粒子/光锥/天空反射水面/AO/调色），
+      // 需要时可用 window.__MAP2_TIER__ = 'high' 强制（进入第二关前设置）。
+      q = TOUCH ? 'low' : 'high';
     }
     return q === 'high';
   }
@@ -1778,6 +1814,11 @@
     SEED = ((Math.floor(RND() * 4294967295) >>> 0) || 20261231);
     groupRef = group;
     HIGH = detectTier(ctx);
+    ANISO = 1;
+    try {
+      var rn = ctx.renderer;
+      if (rn && rn.capabilities && rn.capabilities.getMaxAnisotropy) ANISO = Math.min(8, rn.capabilities.getMaxAnisotropy() || 1);
+    } catch (eA) {}
 
     buildStream();
     genPeaks(RND);
@@ -1826,6 +1867,7 @@
     restoreShadow();
     flowTex = stillTex = terrainMat = streamMat = stillMat = iceMat = null;
     detailNormal = detailSpec = null;
+    ANISO = 1;
     snowPts = null; snowVel = null; snowSeed = null;
     flames = []; glowSprites = [];
     L = {}; PEAKS = []; shaftDefs = [];
@@ -1853,7 +1895,7 @@
 
       if (WU) {
         if (env.wat) WU.uWat.value.setHex(0x53c4cf).lerp(env.wat, 0.32);
-        if (rain > 0.001) WU.uWat.value.multiplyScalar(1 - rain * 0.12);
+        WU.uWat.value.multiplyScalar((0.42 + 0.46 * dayl) * (1 - rain * 0.12));
         if (env.top) {
           WU.uTop.value.copy(env.top).lerp(_stormC, rain * 0.6);
           WU.uMid.value.copy(env.mid).lerp(_stormC, rain * 0.55);
@@ -1888,11 +1930,11 @@
       }
       if (fireConeMat) {
         fireConeMat.uniforms.uTime.value = t;
-        fireConeMat.uniforms.uAmt.value = 0.16 + 0.34 * night + (1 - rain) * 0.03;
+        fireConeMat.uniforms.uAmt.value = 0.07 + 0.26 * night + (1 - rain) * 0.015;
       }
       if (lanConeMat) {
         lanConeMat.uniforms.uTime.value = t;
-        lanConeMat.uniforms.uAmt.value = 0.07 + 0.17 * night;
+        lanConeMat.uniforms.uAmt.value = 0.035 + 0.13 * night;
       }
       if (shaftMesh && VU && UP) {
         VU.uTime.value = t;
