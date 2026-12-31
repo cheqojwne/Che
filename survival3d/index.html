@@ -17,6 +17,8 @@
 <meta name="apple-mobile-web-app-capable" content="yes" />
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
 <meta name="format-detection" content="telephone=no" />
+<link rel="manifest" href="manifest.json" />
+<meta name="apple-mobile-web-app-title" content="荒原幸存者" />
 <title>荒原幸存者 3D · 轻肉鸽生存</title>
 <style>
   /* 标题字：得意黑 Smiley Sans 子集（SIL OFL 1.1，取自 minigame-art-director/fonts/smiley.woff2，仅含标题用字），内嵌避免外链失败 */
@@ -186,6 +188,7 @@
   .btn-row{display:flex;gap:10px;flex-wrap:wrap;justify-content:center;margin-top:4px}
   .best{font-size:12.5px;color:#8e97b8}
   .ver{font-size:11px;color:#69708f;margin-top:2px;letter-spacing:.5px}
+  .fullscreen-tip{font-size:11.5px;line-height:1.6;color:#c8d2f2;background:rgba(90,110,180,.16);border:1px solid rgba(150,170,230,.25);border-radius:9px;padding:7px 10px;margin-top:6px}
   .credit{font-size:10px;color:#565d7a;margin-top:3px;letter-spacing:.3px;opacity:.85}
   .stats{display:flex;gap:10px;justify-content:center;flex-wrap:wrap}
   .stats>div{
@@ -635,7 +638,7 @@
   const BEST_KEY = 'survival3d-best-v1';
   const MUTE_KEY = 'survival3d-mute';
   const MODEL_KEY = 'survival3d-model-v1';
-  const GAME_VER = 'v1.30';          // 发布新版本时改这里：菜单会显示，旧缓存页面也会自动检测更新
+  const GAME_VER = 'v1.31';          // 发布新版本时改这里：菜单会显示，旧缓存页面也会自动检测更新
 
   // 跳跃手感
   const GRAVITY = 26;            // 重力加速度
@@ -703,6 +706,11 @@
     } catch (e) {}
     return ('ontouchstart' in window) && Math.min(window.innerWidth, window.innerHeight) < 900 && !(navigator.maxTouchPoints > 0 && /Windows/i.test(navigator.userAgent || ''));
   })();
+
+  // 是否已以独立 App（主屏幕 / standalone）模式运行：iOS 加到主屏幕、安卓 PWA 安装后为 true；
+  // 网页直接打开时为 false，此时浏览器地址栏 / 底栏无法用 Fullscreen API 隐藏（iPhone Safari 不支持）
+  const IS_STANDALONE = !!(navigator.standalone || (typeof window.matchMedia === 'function' && matchMedia('(display-mode: standalone)').matches));
+  const IS_IOS = /iPhone|iPad|iPod/i.test(navigator.userAgent || '');
 
   const MAX_ENEMIES = IS_TOUCH ? 38 : 52;
   const GEM_MAX = IS_TOUCH ? 70 : 96;
@@ -838,6 +846,22 @@
   const enemies = [], projs = [], gems = [], parts = [], blades = [], obstacles = [], fadeObjs = [], shocks = [], pickups = [], boyBlades = [], sonicRings = [], enemyOrbs = [], waves = [], resources = [], foods = [];
   const waterPools = [];   // 第二关可涉水水塘：{ x, z, r }，供家禽就近下水、玩家入水减速判定
   const craftStation = { x: 0, z: 0, active: false };  // 第二关合成台位置与可见性
+  // 外围高山峰（高斯隆起，纯视觉背景山）：每局 buildLevel2Deco 内随机生成位置/高度/半径
+  let PEAKS = [];
+  // 第二关地形高度：中央活动平原平整（贴地基准 0），向外缓坡丘陵抬升，外围叠高斯高山峰；水域压平
+  function terrainH(x, z) {
+    const r = Math.hypot(x, z);
+    if (r > 56) return -2;
+    for (const p of waterPools) { const dx = x - p.x, dz = z - p.z; if (dx * dx + dz * dz < p.r * p.r) return -0.05; }
+    if (r < 24) return 0;
+    const t = clamp((r - 24) / 16, 0, 1);
+    let h = (Math.sin(x * 0.22) * Math.cos(z * 0.19) + 0.5 * Math.sin(x * 0.11 + z * 0.13)) * 1.1 * t;
+    for (const p of PEAKS) {
+      const dx = x - p.x, dz = z - p.z, d2 = (dx * dx + dz * dz) / (p.w * p.w);
+      h += p.h * Math.exp(-d2);
+    }
+    return Math.max(0, h);
+  }
   let boyUltG = null;
   let SNACKS = [], shockCursor = 0;
 
@@ -2268,14 +2292,48 @@
   function buildLevel2Deco() {
     if (!level2Group) return;
     level2Group.clear();
-    const R2 = 50;
+    const R2 = 56;   // 地面略大于活动半径（arenaR=50），边缘不会踩空露出圆板侧面
 
-    // 大平地地面（复用草地贴图）
-    const mkGround = new THREE.Mesh(new THREE.CircleGeometry(R2, 48).rotateX(-Math.PI / 2), MAT.ground);
+    // 每局重新播种随机种子：死亡 / 重开后地形、水域、山峰、散布全部重新随机
+    rndSeed = (Date.now() ^ Math.floor(Math.random() * 0x7fffffff)) >>> 0;
+
+    // 随机外围高山峰（5 座，角度均分加抖动，半径/高度/宽度随机）
+    PEAKS = [];
+    const nPeaks = 5;
+    for (let i = 0; i < nPeaks; i++) {
+      const a = (i / nPeaks) * Math.PI * 2 + rnd() * 0.5;
+      const pr = 40 + rnd() * 12;
+      PEAKS.push({ x: Math.cos(a) * pr, z: Math.sin(a) * pr, h: 10 + rnd() * 7, w: 7 + rnd() * 3 });
+    }
+
+    // 水域位置先登记：随机池塘（环带 r16~36，避开中央出生点与合成台 0,-8）+ 蜿蜒河流；地面地形据此压平
+    waterPools.length = 0;
+    const poolDefs = [];
+    const nPools = 5 + Math.floor(rnd() * 2);
+    for (let i = 0; i < nPools; i++) {
+      const a = rnd() * Math.PI * 2, prr = 16 + rnd() * 20;
+      const px = Math.cos(a) * prr, pz = Math.sin(a) * prr;
+      if (Math.hypot(px, pz + 8) < 9) continue;
+      const prad = 2.6 + rnd() * 1.4;
+      poolDefs.push({ x: px, z: pz, r: prad });
+      waterPools.push({ x: px, z: pz, r: prad });
+    }
+    // 随机蜿蜒河流：基线、振幅、频率、相位均每局随机
+    const rPhase = rnd() * Math.PI * 2, rAmp = 3.5 + rnd() * 2.5, rBaseZ = -3 + rnd() * 6, rFreq = 0.12 + rnd() * 0.08;
+    const riverPts = [];
+    for (let rx = -40; rx <= 40; rx += 2.4) riverPts.push([rx, rBaseZ + rAmp * Math.sin(rx * rFreq + rPhase)]);
+    for (const [rx, rz] of riverPts) waterPools.push({ x: rx, z: rz, r: 1.85 });
+
+    // 起伏地形网格：中央平原平整，向外缓坡丘陵抬升，外围叠高斯高山峰；水域顶点压到 -0.05
+    const groundGeo = new THREE.PlaneGeometry(R2 * 2, R2 * 2, 60, 60).rotateX(-Math.PI / 2);
+    const gpos = groundGeo.attributes.position;
+    for (let vi = 0; vi < gpos.count; vi++) gpos.setY(vi, terrainH(gpos.getX(vi), gpos.getZ(vi)));
+    groundGeo.computeVertexNormals();
+    const mkGround = new THREE.Mesh(groundGeo, MAT.ground);
     mkGround.receiveShadow = true;
     level2Group.add(mkGround);
 
-    // 群系色块：森林绿 / 丛林绿 / 土地黄，半透明贴地区分
+    // 群系色块：森林绿 / 丛林绿 / 土地黄，半透明贴地区分（均在中央平原）
     const patches = [
       { x: -14, z: -10, r: 17, col: 0x4c8a3f },
       { x: 15, z: -8, r: 15, col: 0x5da34a },
@@ -2288,20 +2346,18 @@
       level2Group.add(pm);
     }
 
-    // 水塘（固定位置，半透明可涉水）；同步登记到 waterPools，供家禽下水与玩家入水减速判定
-    waterPools.length = 0;
-    const poolDefs = [
-      { x: -12, z:  6, r: 3.0 },
-      { x:  13, z: 10, r: 2.8 },
-      { x:   6, z:-14, r: 3.2 },
-      { x:  -6, z:-16, r: 2.6 }
-    ];
+    // 水面叠加在压平的水域上
+    const waterMat = new THREE.MeshBasicMaterial({ color: 0x5fc6c9, transparent: true, opacity: 0.5, depthWrite: false });
     for (const pd of poolDefs) {
-      const pw = new THREE.Mesh(new THREE.CircleGeometry(pd.r, 20).rotateX(-Math.PI / 2),
-        new THREE.MeshBasicMaterial({ color: 0x5fc6c9, transparent: true, opacity: 0.5, depthWrite: false }));
+      const pw = new THREE.Mesh(new THREE.CircleGeometry(pd.r, 22).rotateX(-Math.PI / 2), waterMat);
       pw.position.set(pd.x, 0.02, pd.z);
       level2Group.add(pw);
-      waterPools.push({ x: pd.x, z: pd.z, r: pd.r });
+    }
+    for (const [rx, rz] of riverPts) {
+      const seg = new THREE.Mesh(new THREE.CircleGeometry(1.9, 14).rotateX(-Math.PI / 2), waterMat);
+      seg.position.set(rx, 0.018, rz);
+      seg.scale.set(1.0, 1, 0.72);
+      level2Group.add(seg);
     }
 
     // 合成台（MC 式工作台）：走近到交互半径内可打开合成面板
@@ -2327,33 +2383,37 @@
     };
     for (let i = 0; i < 34; i++) {
       const a = rnd() * 6.283, rr = 8 + rnd() * 32, sc = 0.9 + rnd() * 0.6;
-      const g = pine(sc); g.position.set(Math.cos(a) * rr, 0, Math.sin(a) * rr); g.rotation.y = rnd() * 6.283;
+      const tx = Math.cos(a) * rr, tz = Math.sin(a) * rr;
+      const g = pine(sc); g.position.set(tx, terrainH(tx, tz), tz); g.rotation.y = rnd() * 6.283;
       level2Group.add(g);
     }
     // 小树锥（丛林群系）
     for (let i = 0; i < 30; i++) {
       const a = rnd() * 6.283, rr = 8 + rnd() * 32, sc = 0.7 + rnd() * 0.5;
+      const tx = Math.cos(a) * rr, tz = Math.sin(a) * rr;
       const c = new THREE.Mesh(GEO.cone1, MAT.pine[i % 2]);
-      c.position.set(Math.cos(a) * rr, 0.7 * sc, Math.sin(a) * rr); c.scale.setScalar(sc);
+      c.position.set(tx, terrainH(tx, tz) + 0.7 * sc, tz); c.scale.setScalar(sc);
       level2Group.add(c);
     }
     // 草簇
     for (let i = 0; i < 60; i++) {
       const a = rnd() * 6.283, rr = 3 + rnd() * 40, sc = 0.6 + rnd() * 0.9;
+      const tx = Math.cos(a) * rr, tz = Math.sin(a) * rr;
       const m = new THREE.Mesh(GEO.tuft, MAT.tuft[i % 3]);
-      m.position.set(Math.cos(a) * rr, 0.22 * sc, Math.sin(a) * rr); m.scale.set(sc, sc, sc);
+      m.position.set(tx, terrainH(tx, tz) + 0.22 * sc, tz); m.scale.set(sc, sc, sc);
       level2Group.add(m);
     }
     // 小石子
     for (let i = 0; i < 20; i++) {
       const a = rnd() * 6.283, rr = 4 + rnd() * 38, sc = 0.5 + rnd() * 0.8;
+      const tx = Math.cos(a) * rr, tz = Math.sin(a) * rr;
       const m = new THREE.Mesh(GEO.pebble, MAT.pebble[i % 2]);
-      m.position.set(Math.cos(a) * rr, 0.05 * sc, Math.sin(a) * rr); m.scale.set(sc * 1.2, sc * 0.55, sc);
+      m.position.set(tx, terrainH(tx, tz) + 0.05 * sc, tz); m.scale.set(sc * 1.2, sc * 0.55, sc);
       level2Group.add(m);
     }
     // 外圈远山剪影（被远雾吞掉，营造无边无际观感）
     for (let i = 0; i < 22; i++) {
-      const a = i / 22 * 6.283, rr = 46 + rnd() * 4, h = 12 + rnd() * 9;
+      const a = i / 22 * 6.283, rr = 52 + rnd() * 4, h = 12 + rnd() * 9;
       const m = new THREE.Mesh(GEO.cone1, new THREE.MeshBasicMaterial({ color: 0x5b4a7a }));
       m.position.set(Math.cos(a) * rr, h * 0.28, Math.sin(a) * rr);
       m.scale.set(h * 0.7, h, h * 0.7);
@@ -4718,6 +4778,12 @@
       if (r > arenaR) { P.x *= arenaR / r; P.z *= arenaR / r; }
     }
   }
+  // 把任意实体（敌人 / 家禽）限制在活动半径内，避免游荡或被击飞后走出地面圆板、踩空穿到边界外
+  function clampToArena(o, pad) {
+    const lim = arenaR - (pad || 0) - 0.3;
+    const r = Math.hypot(o.x, o.z);
+    if (r > lim) { o.x *= lim / r; o.z *= lim / r; }
+  }
   function pushOut(o, radius) {
     // 多轮投影：一轮处理完所有碰撞体后若仍被挤进别的碰撞体，再来一轮（最多 4 轮）
     for (let pass = 0; pass < 4; pass++) {
@@ -5087,6 +5153,8 @@
         pushOut(e, e.r * 0.55);
       }
     }
+    // 统一兜底：所有类型（含飞行/精英/头目/家禽）都不许走出活动半径，避免在地面圆板外穿模
+    for (const e of enemies) { if (e.dead) continue; clampToArena(e, e.r); }
 
     // 本关头目 AI：逼近 → 交替使用「高速冲撞」与「捧腹大笑环形音波」
     // 敌对怪白天游荡（第二和平期）
@@ -5316,6 +5384,7 @@
     for (let i = 0; i < enemies.length; i++) {
       const e = enemies[i];
       if (e.dead) continue;
+      const gy = terrainH(e.x, e.z);
       const pop = 0.35 + 0.65 * (1 - Math.pow(1 - e.spawnT, 3));
       const punch = 1 + e.hitT * 0.22;
       const S0 = e.baseScale * pop * punch;
@@ -5325,14 +5394,14 @@
         // 小胖墩：一蹦一跳
         e.phase += adt * 7.2;
         const b = Math.abs(Math.sin(e.phase));
-        e.group.position.set(e.x, b * 0.42, e.z);
+        e.group.position.set(e.x, gy + b * 0.42, e.z);
         e.group.rotation.set(0, face, 0);
         e.group.scale.set(S0 * (1.1 - b * 0.12), S0 * (0.86 + b * 0.22), S0 * (1.1 - b * 0.12));
       } else if (e.kind === 'bat') {
         // 粉兔兔：快速小跳
         e.phase += adt * 10.5;
         const b = Math.abs(Math.sin(e.phase));
-        e.group.position.set(e.x, b * 0.34, e.z);
+        e.group.position.set(e.x, gy + b * 0.34, e.z);
         e.group.rotation.set(0.07 * Math.cos(e.phase), face, 0);
         e.group.scale.set(S0 * (1.06 - b * 0.08), S0 * (0.9 + b * 0.2), S0 * (1.06 - b * 0.08));
       } else if (e.kind === 'boss') {
@@ -5348,7 +5417,7 @@
           if (e.frozen <= 0) e.group.userData.mixer.update(adt);
         }
         const bob = laughing ? Math.abs(Math.sin(worldTime * 18)) * 0.05 : b * 0.16 * e.baseScale;
-        e.group.position.set(e.x, bob, e.z);
+        e.group.position.set(e.x, gy + bob, e.z);
         const pitch = dashing ? 0.30 : (laughing ? -0.16 : 0.04);
         const roll = laughing ? Math.sin(worldTime * 30) * 0.06 : Math.sin(e.phase) * 0.05;
         e.group.rotation.set(pitch, face, roll);
@@ -5399,7 +5468,7 @@
           e.vy -= GRAVITY * adt; e.hopY = Math.max(0, e.hopY + e.vy * adt); lift = e.hopY;
         }
         const hover = e.kind === 'dart' ? 1.15 + Math.sin(e.phase * 0.8) * 0.15 : b * 0.16 * e.baseScale;
-        e.group.position.set(e.x, hover + lift, e.z);
+        e.group.position.set(e.x, gy + hover + lift, e.z);
         e.group.rotation.set(0, face, Math.sin(e.phase) * 0.07);
         e.group.scale.setScalar(S0);
         if (e.aura) { const k = 0.9 + Math.sin(worldTime * 4) * 0.12; e.aura.scale.set(2.3 * k, 2.3 * k, 1); }
@@ -5881,6 +5950,7 @@
         <div class="btn-row"><button class="btn" type="button" data-act="start">开始游戏</button></div>
         <div class="best">${bestLine()}</div>
         <div class="ver">版本 ${GAME_VER}</div>
+        ${(IS_TOUCH && !IS_STANDALONE) ? `<div class="fullscreen-tip">${IS_IOS ? '📱 想全屏去掉地址栏：Safari 底部分享 → 添加到主屏幕，从桌面图标进入即为全屏。' : '📱 进入游戏后可点全屏按钮隐藏浏览器地址栏。'}</div>` : ''}
         <div class="credit">Boss 3D 模型：NaiwaFrog © lanlanyangyang222 · CC BY-NC 4.0（已修改 · 非商用）</div>
         <div class="ctrl-row">
           <span class="kbd-hint"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> / 方向键 移动</span>
@@ -6051,9 +6121,10 @@
   function finishRun(won) {
     if (state !== 'playing' && state !== 'levelup') return;
     if (!won && level === 2) {
-      // 第二关失败：回到第二关起点重开，不回第一关、不弹结算
+      // 第二关失败：回到第二关起点重开，不回第一关、不弹结算；重建一张全新随机地图
       bodyScale = BODY_START;
       resetRun();
+      buildLevel2Deco();
       applyBodyScale();
       scatterResources();
       setState('playing');
@@ -6187,11 +6258,13 @@
   }
 
   function tryFullscreenLandscape() {
-    if (!IS_TOUCH) return;
+    if (!IS_TOUCH || IS_STANDALONE) return;
+    const el = document.documentElement;
+    // iPhone Safari 不提供 requestFullscreen，也无法隐藏地址栏；只有安卓 Chrome/Edge 等支持 Fullscreen API
+    if (!el.requestFullscreen) return;
     try {
-      const el = document.documentElement;
       let p = null;
-      if (!document.fullscreenElement && el.requestFullscreen) p = el.requestFullscreen({ navigationUI: 'hide' });
+      if (!document.fullscreenElement) p = el.requestFullscreen({ navigationUI: 'hide' });
       if (p && p.then) {
         p.then(() => {
           try { if (screen.orientation && screen.orientation.lock) { const q = screen.orientation.lock('landscape'); if (q && q.catch) q.catch(() => {}); } } catch (e) {}
@@ -6202,7 +6275,9 @@
 
   function onResize() {
     if (!renderer) return;
-    const w = window.innerWidth, h = window.innerHeight;
+    // 优先用 visualViewport 尺寸：iOS Safari 地址栏伸缩时 innerHeight 会跳变，visualViewport 更稳
+    let w = window.innerWidth, h = window.innerHeight;
+    if (window.visualViewport) { w = window.visualViewport.width; h = window.visualViewport.height; }
     camera.aspect = w / h;
     camera.updateProjectionMatrix();
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, IS_TOUCH ? 1.75 : 2));
@@ -6214,6 +6289,7 @@
   // ---------- 事件绑定 ----------
   function bindEvents() {
     window.addEventListener('resize', onResize);
+    if (window.visualViewport) window.visualViewport.addEventListener('resize', onResize);
     window.addEventListener('orientationchange', () => { setTimeout(onResize, 350); onResize(); });
 
     overlay.addEventListener('click', (e) => {

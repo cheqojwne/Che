@@ -1,0 +1,11 @@
+{
+  "name": "荒原幸存者3D",
+  "short_name": "荒原幸存者",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "landscape",
+  "background_color": "#0b0b22",
+  "theme_color": "#0b0b22",
+  "description": "轻肉鸽 3D 生存游戏"
+}
