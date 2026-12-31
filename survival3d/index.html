@@ -312,6 +312,34 @@
   }
   body.touch .atk-btn .atk-key{display:none}
 
+  /* ---------- 合成按钮（第二关工作台） ---------- */
+  .craft-btn{
+    width:64px;height:64px;border-radius:50%;padding:0;cursor:pointer;
+    display:none;flex-direction:column;align-items:center;justify-content:center;gap:1px;
+    color:#2b1c00;font-weight:800;font-size:12px;letter-spacing:1px;
+    background:radial-gradient(circle at 35% 28%, #ffe9c9, #e0a45f 62%, #a96f2e);
+    border:2px solid rgba(255,255,255,.6);
+    box-shadow:0 8px 22px rgba(0,0,0,.38), inset 0 1px 0 rgba(255,255,255,.6);
+    touch-action:none;-webkit-user-select:none;user-select:none;overflow:hidden;transition:transform .1s ease,filter .15s ease;
+  }
+  .craft-btn:active{transform:scale(.92)}
+  .craft-btn svg{width:22px;height:22px;display:block}
+  .craft-btn.off{filter:saturate(.4) brightness(.72)}
+
+  /* ---------- 合成面板 ---------- */
+  .craft-mats{display:flex;gap:16px;flex-wrap:wrap;justify-content:center;font-size:13px;color:#c6cce4}
+  .craft-mats b{color:#ffd775;margin-left:4px;font-variant-numeric:tabular-nums}
+  .craft-cards{flex-direction:column}
+  .craft-cards .card{flex:none;width:100%;flex-direction:row;align-items:center;gap:12px;padding:13px 15px}
+  .craft-cards .c-icon{font-size:22px;flex:none}
+  .craft-cards .c-main{flex:1;min-width:0;display:flex;flex-direction:column;gap:4px;text-align:left}
+  .craft-cost{font-size:12px;color:#9fa9c6;line-height:1.5}
+  .craft-cost .no{color:#fb7185;font-weight:700}
+  .card.crafted{opacity:.5;cursor:default}
+  .card.cant{opacity:.62}
+  .c-go{flex:none;padding:8px 14px;border-radius:10px;border:none;cursor:pointer;font-weight:800;font-size:13px;color:#2b1c00;background:linear-gradient(180deg,#ffe08a,#ffb93c)}
+  .card.crafted .c-go{background:rgba(255,255,255,.12);color:#9fa9c6;cursor:default}
+
   /* ---------- 大招按钮 ---------- */
   .ult-btn{
     width:76px;height:76px;border-radius:50%;padding:0;cursor:pointer;
@@ -550,6 +578,10 @@
       <span>挥击</span>
       <span class="atk-key kbd-hint">F</span>
     </button>
+    <button class="craft-btn" id="craftBtn" type="button" aria-label="合成装备（走近工作台）" title="合成装备（走近工作台）" hidden>
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14.7 6.3a4 4 0 0 0-5.4 5.4L3 18l3 3 6.3-6.3a4 4 0 0 0 5.4-5.4l-2.6 2.6-2.4-2.4 2.6-2.6z"/></svg>
+      <span>合成</span>
+    </button>
   </div>
   <div class="toast" id="toast"></div>
   <div class="overlay hidden" id="overlay"></div>
@@ -558,6 +590,15 @@
       <div class="kicker">升级</div>
       <h2>选择一项祝福</h2>
       <div class="cards" id="cards"></div>
+    </div>
+  </div>
+  <div class="overlay cards hidden" id="craftOverlay">
+    <div class="panel wide">
+      <div class="kicker">合成台</div>
+      <h2>制作装备</h2>
+      <div class="craft-mats" id="craftMats"></div>
+      <div class="cards craft-cards" id="craftCards"></div>
+      <button class="btn ghost" id="craftClose" type="button">离开工作台</button>
     </div>
   </div>
 
@@ -594,7 +635,7 @@
   const BEST_KEY = 'survival3d-best-v1';
   const MUTE_KEY = 'survival3d-mute';
   const MODEL_KEY = 'survival3d-model-v1';
-  const GAME_VER = 'v1.28';          // 发布新版本时改这里：菜单会显示，旧缓存页面也会自动检测更新
+  const GAME_VER = 'v1.29';          // 发布新版本时改这里：菜单会显示，旧缓存页面也会自动检测更新
 
   // 跳跃手感
   const GRAVITY = 26;            // 重力加速度
@@ -672,7 +713,7 @@
 
   const BASE_S = {
     dmg: 13, fireRate: 2.1, projCount: 1, crit: 0.05, critMul: 2, pierce: 0, projSize: 1,
-    blades: 0, speed: 6.4, maxHp: 100, regen: 0, leech: 0, pickup: 3.0, xpMul: 1
+    blades: 0, speed: 6.4, maxHp: 100, regen: 0, leech: 0, pickup: 3.0, xpMul: 1, armor: 0
   };
 
   const ENEMY_DEF = {
@@ -738,6 +779,16 @@
     { id: 'xp', name: '学者之心', tag: '成长', max: 3, desc: '获得经验 +20%', apply() { S.xpMul += 0.2; } }
   ];
 
+  // MC 式合成台：采集材料（浆果/草药/矿石）→ 合成一件固定装备，每件只可做一次
+  const CRAFT_RECIPES = [
+    { id: 'vest',   name: '皮甲背心', tag: '生存', icon: '🛡️', desc: '生命上限 +30，并立即回复 30 生命', cost: { berry: 6, herb: 0, ore: 0 }, apply() { S.maxHp += 30; heal(30); } },
+    { id: 'charm',  name: '草药护符', tag: '生存', icon: '🌿', desc: '每秒回复生命 +1.0',            cost: { berry: 0, herb: 5, ore: 0 }, apply() { S.regen += 1.0; } },
+    { id: 'axe',    name: '石战斧',   tag: '攻击', icon: '🪓', desc: '所有攻击伤害 +25%',          cost: { berry: 0, herb: 0, ore: 6 }, apply() { S.dmg *= 1.25; } },
+    { id: 'shield', name: '藤木圆盾', tag: '生存', icon: '🪵', desc: '受到伤害减免 15%',          cost: { berry: 0, herb: 3, ore: 4 }, apply() { S.armor = Math.min(0.5, S.armor + 0.15); } },
+    { id: 'boots',  name: '浆果皮靴', tag: '成长', icon: '👢', desc: '移动速度 +10%',            cost: { berry: 4, herb: 2, ore: 0 }, apply() { S.speed *= 1.10; } }
+  ];
+  const CRAFT_RADIUS = 2.4;   // 走近合成台的交互半径
+
   // Three.js 多 CDN 回退（jsDelivr 多镜像 → unpkg → cdnjs → BootCDN，串行、就绪即返回）
   const THREE_CDNS = [
     'https://cdn.jsdelivr.net/npm/three@0.128.0/build/three.min.js',
@@ -770,6 +821,7 @@
   const joyEl = $('joy'), joyKnob = $('joyKnob');
   const toastEl = $('toast');
   const overlay = $('overlay'), cardsOverlay = $('cardsOverlay'), cardsEl = $('cards');
+  const craftOverlay = $('craftOverlay'), craftCardsEl = $('craftCards'), craftMatsEl = $('craftMats'), craftBtn = $('craftBtn'), craftClose = $('craftClose');
   const rotateHint = $('rotateHint'), rotateDismiss = $('rotateDismiss');
   const loadingEl = $('loading'), loadText = $('loadText'), retryBtn = $('retryBtn');
 
@@ -785,6 +837,7 @@
   const GEO = {}, MAT = {};
   const enemies = [], projs = [], gems = [], parts = [], blades = [], obstacles = [], fadeObjs = [], shocks = [], pickups = [], boyBlades = [], sonicRings = [], enemyOrbs = [], waves = [], resources = [], foods = [];
   const waterPools = [];   // 第二关可涉水水塘：{ x, z, r }，供家禽就近下水、玩家入水减速判定
+  const craftStation = { x: 0, z: 0, active: false };  // 第二关合成台位置与可见性
   let boyUltG = null;
   let SNACKS = [], shockCursor = 0;
 
@@ -817,7 +870,7 @@
     dustT: 0, xp: 0, level: 1, xpNext: 5, pendingLv: 0, bladePhase: 0, lookX: 0, lookY: 0,
     blinkT: 0, blinkNext: 2.5, y: 0, vy: 0, jumpsUsed: 0, jumpPressAt: -9, landK: 0,
     rollT: 0, rollCd: 0, rollDX: 0, rollDZ: 0, rollFxT: 0, mats: 0,
-    hunger: HUNGER_MAX, matBerry: 0, matHerb: 0, matOre: 0,
+    hunger: HUNGER_MAX, matBerry: 0, matHerb: 0, matOre: 0, equipped: {},
     atkT: 0, dashT: 0, dashDX: 0, dashDZ: 0, dashHits: null
   };
   const ult = { cd: 0, cdMax: 0, active: 0, spin: 0, slam: null };   // 大招状态：冷却 / 少年双刀剩余秒数 / 少女砸地俯冲
@@ -2250,6 +2303,18 @@
       level2Group.add(pw);
       waterPools.push({ x: pd.x, z: pd.z, r: pd.r });
     }
+
+    // 合成台（MC 式工作台）：走近到交互半径内可打开合成面板
+    const craft = new THREE.Group();
+    const woodM = lam(0x8a5a36), woodDarkM = lam(0x5a3d2e), stoneM = lam(0x9a93a8), boardM = lam(0xc99a63);
+    const cBase = new THREE.Mesh(new THREE.BoxGeometry(1.3, 0.7, 0.9), woodDarkM); cBase.position.y = 0.35; craft.add(cBase);
+    const cTop = new THREE.Mesh(new THREE.BoxGeometry(1.6, 0.16, 1.1), woodM); cTop.position.y = 0.78; craft.add(cTop);
+    const cBoard = new THREE.Mesh(new THREE.BoxGeometry(0.7, 0.1, 0.5), boardM); cBoard.position.set(-0.25, 0.9, 0); craft.add(cBoard);
+    const cHandle = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 0.6, 6), woodM); cHandle.position.set(0.5, 0.95, 0.15); cHandle.rotation.z = 0.5; craft.add(cHandle);
+    const cHead = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.16, 0.16), stoneM); cHead.position.set(0.63, 1.08, 0.15); craft.add(cHead);
+    craft.position.set(0, 0, -8);
+    level2Group.add(craft);
+    craftStation.x = 0; craftStation.z = -8; craftStation.active = true;
 
     // 松树（森林群系）
     const pine = (sc) => {
@@ -4589,7 +4654,7 @@
 
   function hurtPlayer(dmg, src) {
     if (P.hurtCd > 0 || P.rollT > 0 || state !== 'playing') return;
-    P.hp -= dmg;
+    P.hp -= dmg * (1 - S.armor);
     P.hurtCd = 0.9;
     camShake = Math.max(camShake, 0.55);
     vignette = 1;
@@ -5350,6 +5415,56 @@
     last = performance.now();
   }
 
+  // ---------- 合成台 ----------
+  function canAfford(r) {
+    return P.matBerry >= r.cost.berry && P.matHerb >= r.cost.herb && P.matOre >= r.cost.ore;
+  }
+  function costText(r) {
+    const parts = [];
+    const mk = (n, need, label) => { if (need > 0) parts.push(`${label} ${n}/${need}${n < need ? ' <span class="no">缺</span>' : ''}`); };
+    mk(P.matBerry, r.cost.berry, '浆果'); mk(P.matHerb, r.cost.herb, '草药'); mk(P.matOre, r.cost.ore, '矿石');
+    return parts.join(' · ');
+  }
+  function renderCraft() {
+    craftMatsEl.innerHTML =
+      `<span>浆果<b>${P.matBerry}</b></span><span>草药<b>${P.matHerb}</b></span><span>矿石<b>${P.matOre}</b></span>`;
+    craftCardsEl.innerHTML = CRAFT_RECIPES.map((r, i) => {
+      const owned = !!P.equipped[r.id], afford = canAfford(r);
+      const cls = 'card' + (owned ? ' crafted' : (afford ? '' : ' cant'));
+      const dis = (owned || !afford) ? 'disabled' : '';
+      return `<button class="${cls}" type="button" data-i="${i}" data-tag="${r.tag}" ${dis}>` +
+        `<span class="c-icon">${r.icon}</span>` +
+        `<span class="c-main"><span class="cname">${r.name}</span><span class="cdesc">${r.desc}</span><span class="craft-cost">${costText(r)}</span></span>` +
+        `<span class="c-go">${owned ? '已拥有' : '制作'}</span></button>`;
+    }).join('');
+  }
+  function openCraft() {
+    if (state !== 'playing' || level !== 2) return;
+    renderCraft();
+    craftOverlay.classList.remove('hidden');
+    setState('craft');
+    focusPrimary(craftOverlay);
+    SFX.select();
+  }
+  function closeCraft() {
+    craftOverlay.classList.add('hidden');
+    setState('playing');
+    releaseFocus();
+    last = performance.now();
+  }
+  function craftRecipe(i) {
+    const r = CRAFT_RECIPES[i]; if (!r) return;
+    if (P.equipped[r.id]) { toast('这件装备已经做过了', true); return; }
+    if (!canAfford(r)) { toast('材料不够', true); SFX.die(); return; }
+    P.matBerry -= r.cost.berry; P.matHerb -= r.cost.herb; P.matOre -= r.cost.ore;
+    P.mats = P.matBerry + P.matHerb + P.matOre;
+    P.equipped[r.id] = true;
+    r.apply();
+    SFX.win();
+    toast(`合成成功 · ${r.name}`);
+    renderCraft();
+  }
+
   // ======================================================================
   //  每帧动画：主角 / 表情 / 摄像机
   // ======================================================================
@@ -5724,7 +5839,7 @@
     P.x = 0; P.z = 0; P.yaw = 0.5; P.hp = S.maxHp; P.hurtCd = 0; P.fireT = 0.25;
     P.walkPhase = 0; P.moveBlend = 0; P.kick = 0; P.dustT = 0;
     P.xp = 0; P.level = 1; P.xpNext = 5; P.pendingLv = 0; P.bladePhase = 0; P.mats = 0;
-    P.hunger = HUNGER_MAX; P.matBerry = 0; P.matHerb = 0; P.matOre = 0;
+    P.hunger = HUNGER_MAX; P.matBerry = 0; P.matHerb = 0; P.matOre = 0; P.equipped = {};
     peaceTimer = 0; nightTimer = 0;
     P.lookX = 0; P.lookY = 0; P.blinkT = 0; P.blinkNext = 2.5;
     P.y = 0; P.vy = 0; P.jumpsUsed = 0; P.jumpPressAt = -9; P.landK = 0;
@@ -5898,6 +6013,12 @@
     if (level === 2 && hg !== hudCache.hunger) { hungerText.textContent = hg; hudCache.hunger = hg; }
     matsPill.hidden = level !== 2;
     if (level === 2 && P.mats !== hudCache.mats) { matsText.textContent = P.mats; hudCache.mats = P.mats; }
+    if (level === 2) {
+      const near = Math.hypot(P.x - craftStation.x, P.z - craftStation.z) < CRAFT_RADIUS;
+      craftBtn.hidden = state !== 'playing';
+      craftBtn.classList.toggle('off', !near);
+      craftBtn.disabled = !near;
+    } else { craftBtn.hidden = true; }
     const xpW = Math.round(clamp(P.xp / P.xpNext, 0, 1) * 100);
     if (xpW !== hudCache.xp) { xpFill.style.width = xpW + '%'; hudCache.xp = xpW; }
     const xpT = `${Math.floor(P.xp)} / ${P.xpNext}`;
@@ -6024,6 +6145,12 @@
       const c = e.target.closest('.card'); if (!c) return;
       pickCard(+c.dataset.i);
     });
+    craftBtn.addEventListener('click', (e) => { e.preventDefault(); openCraft(); craftBtn.blur(); });
+    craftClose.addEventListener('click', () => closeCraft());
+    craftCardsEl.addEventListener('click', (e) => {
+      const c = e.target.closest('.card'); if (!c || c.disabled) return;
+      craftRecipe(+c.dataset.i);
+    });
     pauseBtn.addEventListener('click', () => { if (state === 'playing') pauseGame(); else if (state === 'paused') resumeGame(); });
     muteBtn.addEventListener('click', () => {
       SFX.toggle(); SFX.unlock();
@@ -6071,7 +6198,8 @@
       if (e.repeat) return;
       if (c === 'Tab' && trapTab(e)) return;
       if (c === 'KeyP' || c === 'Escape') {
-        if (state === 'playing') pauseGame(); else if (state === 'paused') resumeGame();
+        if (state === 'craft') closeCraft();
+        else if (state === 'playing') pauseGame(); else if (state === 'paused') resumeGame();
       } else if (c === 'KeyR') {
         if (state === 'playing' || state === 'paused' || state === 'won' || state === 'lost') { SFX.unlock(); startGame(); }
       } else if (c === 'KeyM') {
@@ -6763,6 +6891,10 @@
     get resources() { return resources; }, get mats() { return P.mats; },
     get hunger() { return P.hunger; }, get matBerry() { return P.matBerry; }, get matHerb() { return P.matHerb; }, get matOre() { return P.matOre; },
     get foods() { return foods; }, get waterPools() { return waterPools; }, inWater, dropFood,
+    get equipped() { return P.equipped; }, get armor() { return S.armor; },
+    get station() { return craftStation; },
+    get recipes() { return CRAFT_RECIPES.map(r => ({ id: r.id, name: r.name, tag: r.tag, cost: r.cost, owned: !!P.equipped[r.id], afford: canAfford(r) })); },
+    craft: craftRecipe, openCraft, closeCraft,
     get isNight() { return isNightNow(); },
     get elapsed() { return elapsed; }, get kills() { return kills; }, get taken() { return taken; },
     start: startGame, menu: backToMenu, pick: pickCard, finish: finishRun, jump: doJump, roll: doRoll, setModel: setPlayerModel, hit: hitEnemy,
