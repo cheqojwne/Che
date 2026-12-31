@@ -639,7 +639,7 @@
   const BEST_KEY = 'survival3d-best-v1';
   const MUTE_KEY = 'survival3d-mute';
   const MODEL_KEY = 'survival3d-model-v1';
-  const GAME_VER = 'v1.32';          // 发布新版本时改这里：菜单会显示，旧缓存页面也会自动检测更新
+  const GAME_VER = 'v1.33';          // 发布新版本时改这里：菜单会显示，旧缓存页面也会自动检测更新
 
   // 跳跃手感
   const GRAVITY = 26;            // 重力加速度
@@ -960,7 +960,12 @@
       }).then(ab => {
         const c = ac();
         if (!c) { laughLoading = false; return; }
-        return c.decodeAudioData(ab).then(buf => {
+        // decodeAudioData 同时兼容 Promise 形式与老 webkit 回调形式
+        const decoded = new Promise((res, rej) => {
+          const r = c.decodeAudioData(ab, res, rej);
+          if (r && typeof r.then === 'function') r.then(res, rej);
+        });
+        return decoded.then(buf => {
           laughBuf = buf; laughLoading = false;
           if (laughPending) { laughPending = false; playLaugh(); }  // 缓冲就绪后补发被错过的大笑
         });
@@ -7091,7 +7096,8 @@
     get laughDiag() { return SFX.laughDiag(); },
     get stingerLog() { return SFX.stingerLog; },
     useUlt: tryUlt, spawnPickup: (kind, x, z) => spawnPickup(kind, x, z, x != null),
-    level2: startLevel2, melee: frogMelee, frogLevel: isFrogLevel,
+    level2: startLevel2, melee: frogMelee, frogLevel: isFrogLevel, spawnEnemy: spawnEnemy,
+    testLaugh: () => SFX.laugh(),
     get ult() { return ult; }, get pickups() { return pickups; }, get freezeT() { return freezeT; },
     get sky() { return { day: dayT, hour: dayHour(), phase: phaseLabel(), clock: dayClock(), rain: weather.rain, target: weather.target, wet: weather.wet, flash: weather.flash, state: weather.state, rolled: weather.rolled, force: weather.force, rainVisible: !!(rainFX && rainFX.group.visible) }; },
     setDay(v) { dayT = ((v % 1) + 1) % 1; },
