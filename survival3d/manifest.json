@@ -7,5 +7,8 @@
   "orientation": "landscape",
   "background_color": "#0b0b22",
   "theme_color": "#0b0b22",
-  "description": "轻肉鸽 3D 生存游戏"
+  "description": "轻肉鸽 3D 生存游戏",
+  "icons": [
+    { "src": "./models/icon-180.png", "sizes": "180x180", "type": "image/png", "purpose": "any" }
+  ]
 }

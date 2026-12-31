@@ -19,6 +19,7 @@
 <meta name="format-detection" content="telephone=no" />
 <link rel="manifest" href="manifest.json" />
 <meta name="apple-mobile-web-app-title" content="荒原幸存者" />
+<link rel="apple-touch-icon" href="models/icon-180.png" />
 <title>荒原幸存者 3D · 轻肉鸽生存</title>
 <style>
   /* 标题字：得意黑 Smiley Sans 子集（SIL OFL 1.1，取自 minigame-art-director/fonts/smiley.woff2，仅含标题用字），内嵌避免外链失败 */
@@ -618,7 +619,7 @@
     <button class="btn ghost" id="retryBtn" type="button" hidden>重新加载</button>
   </div>
 
-<script src="models3d.js?v=4"></script>
+<!-- models3d.js（内嵌角色 GLB base64）改为进游戏前按需异步注入，不再阻塞首屏解析与引擎加载 -->
 <script>
 (() => {
   'use strict';
@@ -638,7 +639,7 @@
   const BEST_KEY = 'survival3d-best-v1';
   const MUTE_KEY = 'survival3d-mute';
   const MODEL_KEY = 'survival3d-model-v1';
-  const GAME_VER = 'v1.31';          // 发布新版本时改这里：菜单会显示，旧缓存页面也会自动检测更新
+  const GAME_VER = 'v1.32';          // 发布新版本时改这里：菜单会显示，旧缓存页面也会自动检测更新
 
   // 跳跃手感
   const GRAVITY = 26;            // 重力加速度
@@ -797,8 +798,9 @@
   ];
   const CRAFT_RADIUS = 2.4;   // 走近合成台的交互半径
 
-  // Three.js 多 CDN 回退（jsDelivr 多镜像 → unpkg → cdnjs → BootCDN，串行、就绪即返回）
+  // Three.js：优先本地同源副本（无跨域握手、不受外部 CDN 抖动影响），外部 CDN 仅作回退兜底
   const THREE_CDNS = [
+    './lib/three.min.js',
     'https://cdn.jsdelivr.net/npm/three@0.128.0/build/three.min.js',
     'https://unpkg.com/three@0.128.0/build/three.min.js',
     'https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js',
@@ -806,6 +808,7 @@
   ];
 
   const GLTF_CDNS = [
+    './lib/GLTFLoader.js',
     'https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/loaders/GLTFLoader.js',
     'https://unpkg.com/three@0.128.0/examples/js/loaders/GLTFLoader.js',
     'https://fastly.jsdelivr.net/npm/three@0.128.0/examples/js/loaders/GLTFLoader.js',
@@ -1243,6 +1246,17 @@
     }
     throw lastErr || new Error('GLTFLoader load failed');
   }
+  // 内嵌角色模型 base64 脚本：按需异步注入，注入后 window.__MODEL_ASSETS__ 就位；失败不阻断，走程序化兜底
+  let modelAssetsPromise = null;
+  function ensureModelAssets() {
+    if (window.__MODEL_ASSETS__) return Promise.resolve();
+    if (!modelAssetsPromise) {
+      modelAssetsPromise = loadScript('./models3d.js?v=5', 8000)
+        .then(() => {})
+        .catch(() => {});
+    }
+    return modelAssetsPromise;
+  }
   const modelPending = {};
   let gltfLoader = null;
 
@@ -1272,6 +1286,7 @@
   }
 
   async function loadPlayerModels() {
+    await ensureModelAssets();
     const assets = window.__MODEL_ASSETS__ || {};
     if (!assets.girl && !assets.boy) return;
     await loadGLTF();
@@ -7122,7 +7137,8 @@
   async function boot() {
     checkFreshVersion();
     try {
-      await loadThree();
+      // 引擎脚本与内嵌模型 base64 脚本并行加载，不互相阻塞
+      await Promise.all([loadThree(), ensureModelAssets()]);
     } catch (err) {
       fail('3D 引擎加载失败，请检查网络后点下面按钮重试');
       return;
@@ -7142,6 +7158,10 @@
     // Boss 170 秒后才登场，进入游戏后后台懒加载其 GLB，不阻塞首屏
     loadBossGlbTemplate();
     loadingEl.classList.add('hidden');
+  }
+  // 注册离线缓存 Service Worker（file:// 不注册；https 与 localhost 可用）
+  if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
+    window.addEventListener('load', () => { navigator.serviceWorker.register('./sw.js').catch(() => {}); });
   }
   boot();
 })();
