@@ -406,8 +406,9 @@
     var waves = [];
     var rs = 1234567;
     var rr = function () { rs = (rs * 1664525 + 1013904223) >>> 0; return rs / 4294967296; };
-    for (var k = 0; k < 9; k++) {
-      waves.push({ fx: Math.round((rr() * 2 - 1) * 6) || 1, fy: Math.round((rr() * 2 - 1) * 6) || 2, a: 0.5 + rr() * 0.5, p: rr() * 6.283 });
+    var wdef = [[2, 1], [1, 3], [3, -1], [2, -3], [4, 2], [1, -2]];
+    for (var k = 0; k < wdef.length; k++) {
+      waves.push({ fx: wdef[k][0], fy: wdef[k][1], a: (0.55 + rr() * 0.35) / (1 + 0.35 * Math.abs(wdef[k][0]) + 0.35 * Math.abs(wdef[k][1])), p: rr() * 6.283 });
     }
     for (var y = 0; y < S; y++) {
       for (var x = 0; x < S; x++) {
@@ -420,7 +421,7 @@
       }
     }
     var data = new Uint8Array(S * S * 4);
-    var str = 2.6;
+    var str = 1.35;
     for (var y2 = 0; y2 < S; y2++) {
       for (var x2 = 0; x2 < S; x2++) {
         var hl = h[y2 * S + ((x2 + S - 1) % S)], hr = h[y2 * S + ((x2 + 1) % S)];
@@ -446,21 +447,14 @@
     var S = 128, data = new Uint8Array(S * S * 4);
     var rs = 7654321;
     var rr = function () { rs = (rs * 1664525 + 1013904223) >>> 0; return rs / 4294967296; };
-    // 低频湿度起伏
-    var wet = new Float32Array(S * S);
-    for (var y = 0; y < S; y++) for (var x = 0; x < S; x++) {
-      var u = x / S, v = y / S;
-      var w = 0.5 + 0.5 * Math.sin(6.2831853 * (2 * u + 1 * v) + 1.3) * Math.sin(6.2831853 * (1 * u - 3 * v) + 0.4);
-      wet[y * S + x] = w;
-    }
     for (var i = 0; i < S * S; i++) {
-      var val = 0.06 + wet[i] * 0.10 + rr() * 0.035;
+      var val = 0.05 + rr() * 0.05;
       data[i * 4] = data[i * 4 + 1] = data[i * 4 + 2] = Math.round(clamp(val, 0, 1) * 255);
       data[i * 4 + 3] = 255;
     }
-    for (var k = 0; k < 190; k++) {
-      var cx = Math.floor(rr() * S), cy = Math.floor(rr() * S), rad = rr() < 0.8 ? 1 : 2;
-      var b = 0.55 + rr() * 0.45;
+    for (var k = 0; k < 150; k++) {
+      var cx = Math.floor(rr() * S), cy = Math.floor(rr() * S), rad = rr() < 0.85 ? 1 : 2;
+      var b = 0.38 + rr() * 0.4;
       for (var dy = -rad; dy <= rad; dy++) for (var dx = -rad; dx <= rad; dx++) {
         if (dx * dx + dy * dy > rad * rad) continue;
         var px = (cx + dx + S) % S, py = (cy + dy + S) % S;
@@ -621,12 +615,12 @@
 
   /* ---------- 道具材质工厂 ---------- */
   var KIND_CFG = {
-    leaf: { spec: 0.09, f0: 0.028, irr: 0.09 },
-    flower: { spec: 0.10, f0: 0.03, irr: 0.09 },
-    snow: { spec: 0.34, f0: 0.05, irr: 0.13 },
-    ice: { spec: 0.62, f0: 0.06, irr: 0.10 },
-    rock: { spec: 0.26, f0: 0.04, irr: 0.10 },
-    wood: { spec: 0.06, f0: 0.03, irr: 0.06 }
+    leaf: { spec: 0.06, f0: 0.028, irr: 0.05 },
+    flower: { spec: 0.07, f0: 0.03, irr: 0.05 },
+    snow: { spec: 0.22, f0: 0.05, irr: 0.085 },
+    ice: { spec: 0.50, f0: 0.06, irr: 0.07 },
+    rock: { spec: 0.16, f0: 0.04, irr: 0.06 },
+    wood: { spec: 0.03, f0: 0.03, irr: 0.035 }
   };
   function makePropMat(T, kind, hex, o) {
     o = o || {};
@@ -651,7 +645,7 @@
   /* ======================================================================
    *  实例化辅助（含逐实例色差抖动）
    * ====================================================================== */
-  var _m4i = null, _qi = null, _ei = null, _pi = null, _si = null, _ci = null;
+  var _m4i = null, _qi = null, _ei = null, _pi = null, _siv = null, _ci = null;
   function makeInstances(T, parent, geo, mat, list, cast) {
     if (!list || !list.length) return null;
     var mesh = new T.InstancedMesh(geo, mat, list.length);
@@ -660,8 +654,8 @@
       _ei.set(it.rx || 0, it.ry || 0, it.rz || 0);
       _qi.setFromEuler(_ei);
       _pi.set(it.x, it.y, it.z);
-      _si.set(it.sx, it.sy, it.sz);
-      _m4i.compose(_pi, _qi, _si);
+      _siv.set(it.sx, it.sy, it.sz);
+      _m4i.compose(_pi, _qi, _siv);
       mesh.setMatrixAt(i, _m4i);
     }
     mesh.instanceMatrix.needsUpdate = true;
@@ -826,10 +820,10 @@
     if (HIGH) {
       terrainMat = ownMat(new T.MeshPhongMaterial({
         vertexColors: true, map: detailTex,
-        normalMap: detailNormal, normalScale: new T.Vector2(0.85, 0.85),
+        normalMap: detailNormal, normalScale: new T.Vector2(0.5, 0.5),
         specularMap: detailSpec, specular: new T.Color(0x5d6b80), shininess: 22
       }));
-      patchPhong(T, terrainMat, { spec: 0.20, f0: 0.035, irr: 0.11 });
+      patchPhong(T, terrainMat, { spec: 0.12, f0: 0.03, irr: 0.045 });
     } else {
       terrainMat = ownMat(new T.MeshLambertMaterial({ vertexColors: true, map: detailTex }));
     }
@@ -1663,10 +1657,10 @@
 
   function buildVolumetric(T, parent) {
     // 篝火光锥（下窄上宽，底部亮）
-    var fh = 3.2;
-    var fgeo = ownGeo(new T.CylinderGeometry(1.5, 0.14, fh, 14, 1, true).translate(0, fh / 2, 0));
+    var fh = 2.7;
+    var fgeo = ownGeo(new T.CylinderGeometry(1.15, 0.12, fh, 14, 1, true).translate(0, fh / 2, 0));
     fireConeMat = ownMat(new T.ShaderMaterial({
-      uniforms: { uH: { value: fh }, uColor: { value: new T.Color(0xffa050) }, uTime: { value: 0 }, uAmt: { value: 0.5 }, uFlip: { value: 1 }, uFlick: { value: 0.35 } },
+      uniforms: { uH: { value: fh }, uColor: { value: new T.Color(0xff8c3a) }, uTime: { value: 0 }, uAmt: { value: 0.24 }, uFlip: { value: 1 }, uFlick: { value: 0.4 } },
       vertexShader: CONE_VS, fragmentShader: CONE_FS,
       transparent: true, depthWrite: false, blending: T.AdditiveBlending, side: T.DoubleSide
     }));
@@ -1678,7 +1672,7 @@
     var lh = 1.78;
     var lgeo = ownGeo(new T.CylinderGeometry(0.10, 1.25, lh, 10, 1, true).translate(0, lh / 2, 0));
     lanConeMat = ownMat(new T.ShaderMaterial({
-      uniforms: { uH: { value: lh }, uColor: { value: new T.Color(0xffc857) }, uTime: { value: 0 }, uAmt: { value: 0.22 }, uFlip: { value: 0 }, uFlick: { value: 0.12 } },
+      uniforms: { uH: { value: lh }, uColor: { value: new T.Color(0xffc857) }, uTime: { value: 0 }, uAmt: { value: 0.14 }, uFlip: { value: 0 }, uFlick: { value: 0.18 } },
       vertexShader: CONE_VS, fragmentShader: CONE_FS,
       transparent: true, depthWrite: false, blending: T.AdditiveBlending, side: T.DoubleSide
     }));
@@ -1787,7 +1781,7 @@
 
     buildStream();
     genPeaks(RND);
-    _m4i = new T.Matrix4(); _qi = new T.Quaternion(); _ei = new T.Euler(); _pi = new T.Vector3(); _si = new T.Vector3(); _ci = new T.Color();
+    _m4i = new T.Matrix4(); _qi = new T.Quaternion(); _ei = new T.Euler(); _pi = new T.Vector3(); _siv = new T.Vector3(); _ci = new T.Color();
     _cW = new T.Color(); _cTmp = new T.Color(); _cA = new T.Color(); _stormC = new T.Color(0x10182c);
 
     // 共享 HDRI 天空 / 光照 uniform
@@ -1894,11 +1888,11 @@
       }
       if (fireConeMat) {
         fireConeMat.uniforms.uTime.value = t;
-        fireConeMat.uniforms.uAmt.value = 0.40 + 0.42 * night + (1 - rain) * 0.06;
+        fireConeMat.uniforms.uAmt.value = 0.16 + 0.34 * night + (1 - rain) * 0.03;
       }
       if (lanConeMat) {
         lanConeMat.uniforms.uTime.value = t;
-        lanConeMat.uniforms.uAmt.value = 0.14 + 0.26 * night;
+        lanConeMat.uniforms.uAmt.value = 0.07 + 0.17 * night;
       }
       if (shaftMesh && VU && UP) {
         VU.uTime.value = t;
