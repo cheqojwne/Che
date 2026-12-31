@@ -34,7 +34,7 @@
 (function () {
   'use strict';
 
-  var VERSION = '3.0';
+  var VERSION = '3.1';
   var ARENA_R = 80;
   var HALF = 124;            // 地面半边长（方形 248×248）
   var SEG = 224;             // 地形分段：约 1.1 单位一格
@@ -79,7 +79,7 @@
    *  配色（暮色篝火童话：地面走低饱和青绿 / 雪 / 暖砂小径，山体偏冷紫灰）
    * ====================================================================== */
   var COL = {
-    meadowA: C(0x366b56), meadowB: C(0x4a8063), meadowDry: C(0x77895d),
+    meadowA: C(0x3b7059), meadowB: C(0x4d8365), meadowDry: C(0x748a60),
     jungleA: C(0x234c3f), jungleB: C(0x33634c), jungleSoil: C(0x2c3a34),
     snowA: C(0x8792a8), snowB: C(0x76829b), snowC: C(0x7f8ba5),
     rockA: C(0x7f7a86), rockB: C(0x938d98), rockGrass: C(0x5a7a60), rockDark: C(0x655f72),
@@ -208,7 +208,8 @@
     var r = Math.sqrt(x * x + z * z);
     if (r > HALF - 0.5) return -15;
     var flat = sstep(8, 20, r);
-    var h = ((vnoise(x * 0.09 + 31.7, z * 0.09 - 12.3) - 0.5) * 0.42 + (vnoise(x * 0.31 - 7.1, z * 0.31 + 5.7) - 0.5) * 0.14) * flat;
+    // v3.1：盆地微起伏大幅收平（±0.1 以内）——原先 ±0.2 的起伏在斜射光下会让地面像"坑坑洼洼"的斑块
+    var h = ((vnoise(x * 0.09 + 31.7, z * 0.09 - 12.3) - 0.5) * 0.16 + (vnoise(x * 0.31 - 7.1, z * 0.31 + 5.7) - 0.5) * 0.05) * flat;
     streamQuery(x, z);
     var cs = 1 - sstep(_sw * 0.5, _sw + 0.9, _sd);
     if (cs > 0) h = lerp(h, -0.56, cs);
@@ -273,7 +274,7 @@
     out[0] = out[1] = out[2] = 0;
     if (wM > 0.001) {
       mixTo(TMP, COL.meadowA, COL.meadowB, sstep(0.34, 0.72, n1));
-      mixTo(TMP, TMP, COL.meadowDry, sstep(0.6, 0.92, n2) * 0.5);
+      mixTo(TMP, TMP, COL.meadowDry, sstep(0.6, 0.92, n2) * 0.34);
       addTo(out, TMP, wM);
     }
     if (wJ > 0.001) {
@@ -426,6 +427,8 @@
   }
 
   // 程序化可平铺法线贴图（整数频率平面波叠加 → 天然无缝；128×128 DataTexture）
+  // 注：r128 里法线贴图复用 map 的 uvTransform（地形 repeat=46 → 微起伏波长 1~2.7 单位），
+  // str 必须很小（0.36），否则起伏反差过强会在地面形成豹纹状光斑
   function makeDetailNormal(T) {
     var S = 128, h = new Float32Array(S * S);
     var waves = [];
@@ -446,7 +449,7 @@
       }
     }
     var data = new Uint8Array(S * S * 4);
-    var str = 1.35;
+    var str = 0.36;
     for (var y2 = 0; y2 < S; y2++) {
       for (var x2 = 0; x2 < S; x2++) {
         var hl = h[y2 * S + ((x2 + S - 1) % S)], hr = h[y2 * S + ((x2 + 1) % S)];
@@ -506,7 +509,7 @@
       var light = Math.random() < 0.6;
       var c0 = light ? '255,255,255' : '92,146,166';
       gr.addColorStop(0, 'rgba(' + c0 + ',0)');
-      gr.addColorStop(0.5, 'rgba(' + c0 + ',' + (light ? 0.55 : 0.30) + ')');
+      gr.addColorStop(0.5, 'rgba(' + c0 + ',' + (light ? 0.36 : 0.24) + ')');
       gr.addColorStop(1, 'rgba(' + c0 + ',0)');
       g.fillStyle = gr; g.fillRect(x, y0, w, len);
     }
@@ -927,7 +930,7 @@
     '  sky = mix( sky, uTop, smoothstep( 0.20, 0.72, ry ) );',
     '  float sd = max( dot( R, uSunDir ), 0.0 );',
     '  sky += uGlow * ( pow( sd, 64.0 ) * 0.85 + pow( sd, 10.0 ) * 0.12 );',
-    '  vec3 wcol = uWat * ( 0.5 + 0.5 * vCol ) * ( 0.70 + 0.50 * a0 );',
+    '  vec3 wcol = uWat * ( 0.5 + 0.5 * vCol ) * ( 0.78 + 0.34 * a0 );',
     '  float rf = clamp( uReflK * ( fres + 0.07 ), 0.0, 0.78 );',
     '  vec3 col = mix( wcol, sky, rf );',
     '  float gl = pow( sd, 18.0 ) * ( 0.35 + 0.65 * pow( a0, 2.0 ) );',
@@ -1895,7 +1898,7 @@
 
       if (WU) {
         if (env.wat) WU.uWat.value.setHex(0x53c4cf).lerp(env.wat, 0.32);
-        WU.uWat.value.multiplyScalar((0.42 + 0.46 * dayl) * (1 - rain * 0.12));
+        WU.uWat.value.multiplyScalar((0.34 + 0.38 * dayl) * (1 - rain * 0.12));
         if (env.top) {
           WU.uTop.value.copy(env.top).lerp(_stormC, rain * 0.6);
           WU.uMid.value.copy(env.mid).lerp(_stormC, rain * 0.55);
