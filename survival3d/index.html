@@ -639,7 +639,7 @@
   const BEST_KEY = 'survival3d-best-v1';
   const MUTE_KEY = 'survival3d-mute';
   const MODEL_KEY = 'survival3d-model-v1';
-  const GAME_VER = 'v1.33';          // 发布新版本时改这里：菜单会显示，旧缓存页面也会自动检测更新
+  const GAME_VER = 'v1.34';          // 发布新版本时改这里：菜单会显示，旧缓存页面也会自动检测更新
 
   // 跳跃手感
   const GRAVITY = 26;            // 重力加速度
@@ -949,12 +949,14 @@
         o.start(t); o.stop(t + dur + 0.03);
       } catch (e) {}
     }
-    // ---- Boss 捧腹大笑音频（提前预载 + 解码缓存；失败可重试，缓冲未就绪先记一次待补发）----
+    // ---- Boss 捧腹大笑音频（提前预载 + 解码缓存；就绪补发；可主动停止，避免叠音/拖尾）----
     let laughBuf = null, laughLoading = false, laughPending = false, laughErr = '';
+    let laughActive = null;   // 当前正在发声的大笑 source/gain，便于切招时主动停掉
+    const LAUGH_SND_LEN = 1.6;  // 音效跟随动作时长收束（动作 1.5s），不被 15.9s 全长拖尾
     function ensureLaughBuf() {
       if (laughBuf || laughLoading) return;
       laughLoading = true; laughErr = '';
-      fetch('models/laugh.mp3?v=6').then(r => {
+      fetch('models/laugh.mp3?v=7').then(r => {
         if (!r.ok) throw new Error('HTTP ' + r.status);
         return r.arrayBuffer();
       }).then(ab => {
@@ -971,23 +973,32 @@
         });
       }).catch(err => { laughLoading = false; laughErr = String((err && err.message) || err); });
     }
-    // 真实 laugh 缓冲不可用时的合成兜底：一串上扬短促"哈"脉冲，保证 Boss 不静默
+    // 停止当前大笑并恢复 BGM（切招 / 新一轮大笑前调用）
+    function stopActiveLaugh() {
+      if (!laughActive) return;
+      const cur = laughActive; laughActive = null;
+      try { cur.source.onended = null; cur.source.stop(); } catch (e) {}
+      try { cur.gain.disconnect(); } catch (e) {}
+      try { duckBgm(false, true); } catch (e) {}
+    }
+    // 真实缓冲不可用时的合成兜底：一串起伏上扬"哈"脉冲，音量加大，保证在 BGM 下清晰可闻
     function playLaughFallback() {
       if (muted) return;
       const c = ac(); if (!c) return;
-      for (let i = 0; i < 4; i++) {
+      stopActiveLaugh();
+      for (let i = 0; i < 6; i++) {
         try {
-          const t = c.currentTime + i * 0.22;
+          const t = c.currentTime + i * 0.16;
           const o = c.createOscillator(), g = c.createGain();
           o.type = 'sawtooth';
-          const f = 180 + i * 42;
+          const f = 200 + i * 36;
           o.frequency.setValueAtTime(f, t);
-          o.frequency.exponentialRampToValueAtTime(f * 1.3, t + 0.16);
+          o.frequency.exponentialRampToValueAtTime(f * 1.25, t + 0.13);
           g.gain.setValueAtTime(0.0001, t);
-          g.gain.linearRampToValueAtTime(0.06, t + 0.02);
-          g.gain.exponentialRampToValueAtTime(0.0001, t + 0.18);
+          g.gain.linearRampToValueAtTime(0.16, t + 0.02);
+          g.gain.exponentialRampToValueAtTime(0.0001, t + 0.16);
           o.connect(g); g.connect(c.destination);
-          o.start(t); o.stop(t + 0.2);
+          o.start(t); o.stop(t + 0.18);
         } catch (e) {}
       }
     }
@@ -1002,17 +1013,23 @@
       }
       if (!c) return;
       laughPending = false;
+      stopActiveLaugh();  // 清掉上一轮残留笑声，避免叠音
       try {
         const src = c.createBufferSource(); src.buffer = laughBuf;
         const g = c.createGain();
+        const len = Math.min(laughBuf.duration, LAUGH_SND_LEN);
         g.gain.setValueAtTime(0.0001, c.currentTime);
         g.gain.linearRampToValueAtTime(0.9, c.currentTime + 0.04);
-        g.gain.exponentialRampToValueAtTime(0.0001, c.currentTime + laughBuf.duration);
+        g.gain.exponentialRampToValueAtTime(0.0001, c.currentTime + len);
         duckBgm(true, true);
-        src.onended = () => { try { duckBgm(false, true); } catch (e) {} };
+        laughActive = { source: src, gain: g };
+        src.onended = () => {
+          if (laughActive && laughActive.source === src) laughActive = null;
+          try { duckBgm(false, true); } catch (e) {}
+        };
         src.connect(g); g.connect(c.destination);
         src.start();
-      } catch (e) { laughErr = String(e); }
+      } catch (e) { laughErr = String(e); laughActive = null; }
     }
     // ---- 雨声环境音（白噪声 → 滤波 → 循环淡入淡出）与雷声 ----
     let noiseBuf = null, rainSrc = null, rainGain = null, lastRainV = 0;
@@ -1169,8 +1186,9 @@
       select() { tone(660, 990, 0.1, 'triangle', 0.05, 0); },
       slash() { tone(1150, 260, 0.09, 'sawtooth', 0.028, 0); },
       laugh() { ensureLaughBuf(); playLaugh(); },
+      stopLaugh() { stopActiveLaugh(); },
       preloadLaugh() { ensureLaughBuf(); },
-      laughDiag() { return { muted, ready: !!laughBuf, loading: laughLoading, pending: laughPending, err: laughErr, ctxState: ctx ? ctx.state : 'none' }; },
+      laughDiag() { return { muted, ready: !!laughBuf, loading: laughLoading, pending: laughPending, err: laughErr, active: !!laughActive, ctxState: ctx ? ctx.state : 'none' }; },
       ultBoy() { tone(300, 960, 0.18, 'sawtooth', 0.05, 0); tone(880, 1760, 0.22, 'triangle', 0.055, 0.05); tone(1320, 2640, 0.2, 'sine', 0.035, 0.1); },
       kick() { tone(190, 70, 0.15, 'square', 0.06, 0); tone(920, 320, 0.09, 'triangle', 0.045, 0.01); },
       slam() { tone(130, 38, 0.42, 'sawtooth', 0.09, 0); tone(320, 80, 0.3, 'square', 0.05, 0.02); tone(900, 180, 0.2, 'triangle', 0.04, 0); },
@@ -4462,6 +4480,7 @@
         dropGem(e.x + Math.sin(a) * 1.2, e.z + Math.cos(a) * 1.2, 3, true);
       }
       toast('击败奶蛙！回复 20 生命', true);
+      SFX.stopLaugh();
       SFX.elite();
       // 胜利结算延后到倒地消散动画播完（见 updateDeath），先让玩家看到倒地 + 地面震屏
       e.wonOnDeath = true;
@@ -5281,11 +5300,17 @@
         // 停下红色预警，随后开始捧腹大笑
         if (e.aiT <= 0) {
           e.ai = 'laugh'; e.aiT = BOSS_LAUGH;
-          SFX.laugh();
+          e.laughSndT = 0.2; e.laughSndPlayed = false;  // 动作先起幅，0.2s 后再接音效
         }
       } else if (e.ai === 'laugh') {
+        // 动作起幅后再触发一次音效（动作先、声音后）
+        if (!e.laughSndPlayed) {
+          e.laughSndT -= dt;
+          if (e.laughSndT <= 0) { e.laughSndPlayed = true; SFX.laugh(); }
+        }
         // 大笑结束 → 进入连续弹幕波次（多波红弹，走位/跳跃/翻滚可躲）
         if (e.aiT <= 0) {
+          SFX.stopLaugh();  // 动作结束停掉笑声，避免拖尾压 BGM
           e.ai = 'orbVolley'; e.aiT = BOSS_ORB_WAVE_GAP;
           e.orbWaveIdx = 0;
           e.orbBase = Math.random() * Math.PI * 2;
@@ -6051,6 +6076,7 @@
       if (e.bar) scene.remove(e.bar);
     }
     enemies.length = 0;
+    SFX.stopLaugh();  // 清掉上一场残留的大笑声
     for (let i = 0; i < projs.length; i++) { projs[i].active = false; projs[i].mesh.visible = false; projs[i].hit.length = 0; }
     for (let i = 0; i < shocks.length; i++) { shocks[i].life = 0; shocks[i].mesh.visible = false; }
     for (let i = 0; i < sonicRings.length; i++) { sonicRings[i].active = false; sonicRings[i].waiting = 0; sonicRings[i].mesh.visible = false; }
@@ -7098,6 +7124,7 @@
     useUlt: tryUlt, spawnPickup: (kind, x, z) => spawnPickup(kind, x, z, x != null),
     level2: startLevel2, melee: frogMelee, frogLevel: isFrogLevel, spawnEnemy: spawnEnemy,
     testLaugh: () => SFX.laugh(),
+    stopLaugh: () => SFX.stopLaugh(),
     get ult() { return ult; }, get pickups() { return pickups; }, get freezeT() { return freezeT; },
     get sky() { return { day: dayT, hour: dayHour(), phase: phaseLabel(), clock: dayClock(), rain: weather.rain, target: weather.target, wet: weather.wet, flash: weather.flash, state: weather.state, rolled: weather.rolled, force: weather.force, rainVisible: !!(rainFX && rainFX.group.visible) }; },
     setDay(v) { dayT = ((v % 1) + 1) % 1; },
