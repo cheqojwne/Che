@@ -499,6 +499,7 @@
           <span class="pill">等级<b id="lvlText">1</b></span>
           <span class="pill">击杀<b id="killText">0</b></span>
           <span class="pill" id="bodyPill" hidden>体型<b id="bodyText">1.0</b></span>
+          <span class="pill" id="hungerPill" hidden>饱食<b id="hungerText">100</b></span>
           <span class="pill" id="matsPill" hidden>材料<b id="matsText">0</b></span>
         </div>
         <div class="hud-btns">
@@ -593,7 +594,7 @@
   const BEST_KEY = 'survival3d-best-v1';
   const MUTE_KEY = 'survival3d-mute';
   const MODEL_KEY = 'survival3d-model-v1';
-  const GAME_VER = 'v1.27';          // 发布新版本时改这里：菜单会显示，旧缓存页面也会自动检测更新
+  const GAME_VER = 'v1.28';          // 发布新版本时改这里：菜单会显示，旧缓存页面也会自动检测更新
 
   // 跳跃手感
   const GRAVITY = 26;            // 重力加速度
@@ -639,6 +640,18 @@
   const AGRO_TIME = 12;             // 中立生物被玩家攻击后反击持续秒数，超时脱战回游荡
   const L2_RES_COUNT = 26;          // 第二关地图上散布的可采集资源点数量
   const RES_XP = 1;                 // 每个采集物折算的经验值
+
+  // MC 式饥饿生存（仅第二关生效）：饱食度随时间消耗，归零缓慢掉血；饱食充足时缓慢回血
+  const HUNGER_MAX = 100;           // 饱食度上限
+  const HUNGER_DRAIN = 0.14;       // 饱食度自然消耗（点/秒，约 12 分钟耗尽，贴合白天采集+进食节奏）
+  const STARVE_HP = 1.3;           // 饱食为 0 时的每秒掉血
+  const REGEN_HUNGER = 30;          // 饱食度高于此值才触发缓慢回血（MC 设定）
+  const REGEN_HP = 0.6;            // 饱食充足时每秒回复生命
+  const BERRY_FOOD = 16;           // 采摘浆果直接补充的饱食度
+  const MEAT_FOOD = 30;            // 家禽生肉补充的饱食度
+  const WATER_SLOW = 0.55;         // 入水后移动速度系数（<1 减速）
+  const FOOD_MAX = 16;             // 场上生肉掉落物上限
+  const FOOD_LIFE = 30;            // 生肉存在秒数（超时消失）
   const RAIN_CHANCE = 0.65;        // 夜晚下雨概率
   const RAIN_UP = 3.5, RAIN_DOWN = 4.5;  // 雨势渐起 / 渐停的秒数
 
@@ -667,6 +680,8 @@
     bat:   { hp: 11, speed: 5.3, dmg: 5, r: 0.42, xp: 1 },
     brute: { hp: 78, speed: 2.55, dmg: 13, r: 0.92, xp: 3 },
     calf:  { hp: 16, speed: 1.5, dmg: 6, r: 0.5, xp: 1 },   // 第二关白天温顺中立生物：平时游荡不攻击，被打后反击
+    chicken:{ hp: 14, speed: 1.7, dmg: 5, r: 0.46, xp: 1 },  // 家禽鸡：温顺中立，靠近水塘活动，被击杀掉生肉
+    duck:  { hp: 14, speed: 1.6, dmg: 5, r: 0.46, xp: 1 },  // 家禽鸭：温顺中立，会下水漂浮，被击杀掉生肉
     pack:  { hp: 14, speed: 4.1, dmg: 6, r: 0.45, xp: 1 },  // 群居小怪：低血低伤，成群快速扑击
     dart:  { hp: 26, speed: 4.2, dmg: 10, r: 0.5, xp: 2 },  // 远程飞行：空中盘旋，保持距离吐直线弹
     heavy: { hp: 125, speed: 2.1, dmg: 18, r: 1.05, xp: 4 }, // 近战坦克：高血高伤，缓慢冲撞
@@ -746,6 +761,7 @@
   const timeText = $('timeText'), lvlText = $('lvlText'), killText = $('killText');
   const bodyPill = $('bodyPill'), bodyText = $('bodyText');
   const matsPill = $('matsPill'), matsText = $('matsText');
+  const hungerPill = $('hungerPill'), hungerText = $('hungerText');
   const dayPill = $('dayPill'), dayName = $('dayName'), dayText = $('dayText');
   const xpFill = $('xpFill'), xpText = $('xpText'), lvlChip = $('lvlChip');
   const pauseBtn = $('pauseBtn'), muteBtn = $('muteBtn'), jumpBtn = $('jumpBtn'), rollBtn = $('rollBtn'), atkBtn = $('atkBtn');
@@ -767,7 +783,8 @@
   let glbMode = false;        // 当前主角是否使用 GLB 模型
   let GLOW_TEX;
   const GEO = {}, MAT = {};
-  const enemies = [], projs = [], gems = [], parts = [], blades = [], obstacles = [], fadeObjs = [], shocks = [], pickups = [], boyBlades = [], sonicRings = [], enemyOrbs = [], waves = [], resources = [];
+  const enemies = [], projs = [], gems = [], parts = [], blades = [], obstacles = [], fadeObjs = [], shocks = [], pickups = [], boyBlades = [], sonicRings = [], enemyOrbs = [], waves = [], resources = [], foods = [];
+  const waterPools = [];   // 第二关可涉水水塘：{ x, z, r }，供家禽就近下水、玩家入水减速判定
   let boyUltG = null;
   let SNACKS = [], shockCursor = 0;
 
@@ -800,6 +817,7 @@
     dustT: 0, xp: 0, level: 1, xpNext: 5, pendingLv: 0, bladePhase: 0, lookX: 0, lookY: 0,
     blinkT: 0, blinkNext: 2.5, y: 0, vy: 0, jumpsUsed: 0, jumpPressAt: -9, landK: 0,
     rollT: 0, rollCd: 0, rollDX: 0, rollDZ: 0, rollFxT: 0, mats: 0,
+    hunger: HUNGER_MAX, matBerry: 0, matHerb: 0, matOre: 0,
     atkT: 0, dashT: 0, dashDX: 0, dashDZ: 0, dashHits: null
   };
   const ult = { cd: 0, cdMax: 0, active: 0, spin: 0, slam: null };   // 大招状态：冷却 / 少年双刀剩余秒数 / 少女砸地俯冲
@@ -1763,6 +1781,15 @@
         x: 0, z: 0, vx: 0, vz: 0, vt: 0, val: 1, tier: 1, pulled: false, spd: 0, phase: 0, pop: 0, trail: 0
       });
     }
+    // 生肉掉落物池（家禽击杀掉落，拾取补充饱食度）
+    for (let i = 0; i < FOOD_MAX; i++) {
+      const g = new THREE.Group();
+      const core = new THREE.Mesh(GEO.ball, lam(0xd86a5a));
+      core.scale.setScalar(0.16);
+      const gl = glowSprite(0xff9a8a, 0.9, 0.55);
+      g.add(core, gl); g.visible = false; scene.add(g);
+      foods.push({ active: false, mesh: g, core, glow: gl, x: 0, z: 0, vx: 0, vz: 0, vt: 0, phase: Math.random() * 6.28, life: FOOD_LIFE });
+    }
     // 环绕光刃
     for (let i = 0; i < MAX_BLADES; i++) {
       const g = new THREE.Group();
@@ -2208,13 +2235,20 @@
       level2Group.add(pm);
     }
 
-    // 水塘（静态半透明，柔和不流动）
-    for (let i = 0; i < 4; i++) {
-      const a = rnd() * 6.283, rr = 10 + rnd() * 22;
-      const pw = new THREE.Mesh(new THREE.CircleGeometry(2.4 + rnd() * 2.4, 20).rotateX(-Math.PI / 2),
+    // 水塘（固定位置，半透明可涉水）；同步登记到 waterPools，供家禽下水与玩家入水减速判定
+    waterPools.length = 0;
+    const poolDefs = [
+      { x: -12, z:  6, r: 3.0 },
+      { x:  13, z: 10, r: 2.8 },
+      { x:   6, z:-14, r: 3.2 },
+      { x:  -6, z:-16, r: 2.6 }
+    ];
+    for (const pd of poolDefs) {
+      const pw = new THREE.Mesh(new THREE.CircleGeometry(pd.r, 20).rotateX(-Math.PI / 2),
         new THREE.MeshBasicMaterial({ color: 0x5fc6c9, transparent: true, opacity: 0.5, depthWrite: false }));
-      pw.position.set(Math.cos(a) * rr, 0.02, Math.sin(a) * rr);
+      pw.position.set(pd.x, 0.02, pd.z);
       level2Group.add(pw);
+      waterPools.push({ x: pd.x, z: pd.z, r: pd.r });
     }
 
     // 松树（森林群系）
@@ -3001,6 +3035,8 @@
     slime: { fig: 'mascot', scale: 0.62, color: '#ffe08a' },
     bat:   { fig: 'bunny',  scale: 0.55, color: '#ffb3d1' },
     calf:  { fig: 'bunny',  scale: 0.58, peace: true },   // 中立温顺兔：柔和浅绿配色
+    chicken:{ fig: 'fowl',   scale: 0.55, peace: true, fowl: 'chicken' },
+    duck:  { fig: 'fowl',   scale: 0.55, peace: true, fowl: 'duck' },
     pack:  { fig: 'mascot', scale: 0.55, color: '#a9c98a' },  // 群居小怪：灰绿小圆
     dart:  { fig: 'bunny',  scale: 0.55, color: '#c9a8ff' },  // 远程飞行：紫青小飞兔
     heavy: { fig: 'fox',    scale: 0.95, color: '#b07a52' },  // 近战坦克：壮实深褐
@@ -3035,6 +3071,9 @@
         // 中立温顺兔（calf）柔和浅绿配色，与敌对粉色兔区分
         pFur: lam(0xbfe3a8), pCream: lam(0xf3f7e8), pLimb: lam(0x9cc78a), pFoot: lam(0x86b374),
         pRim: lam(0x2e3a24), pIris: lam(0x6fc45a, { emissive: 0x16300d }),
+        // 家禽鸡/鸭：白/黄圆身，红冠（鸡）、橙喙橙腿
+        cBody: lam(0xf2f2ee), cComb: lam(0xe0483c), dBody: lam(0xe8c85a),
+        fBeak: lam(0xf0902e), fLeg: lam(0xe8b23a), fRim: lam(0x2a2418), fIris: lam(0x3a2a18, { emissive: 0x141008 }),
         fFur: lam(0xf27c3e), fDark: lam(0xc45a28), fCream: lam(0xfff1dc), fLimb: lam(0x8a4a2a), fFoot: lam(0x5e3320),
         fEarIn: lam(0xffd9b8), fRim: lam(0x3a2418), fIris: lam(0xffc94a, { emissive: 0x4a2e00 }), nose: bas(0x33201a),
         eFur: lam(0xe0537f), eDark: lam(0xa8325c), eCream: lam(0xffe6ef), eLimb: lam(0x7d2c49), eFoot: lam(0x591d36),
@@ -3164,6 +3203,33 @@
     enemyLimbs(g, fur, limb, fur, foot);
   }
 
+  // 家禽鸡/鸭：圆身 + 小头 + 扁喙，鸡头顶红冠；两侧扁翅膀，细黄腿
+  function makeFowlFigure(g, fowl) {
+    const A = getEnemyAssets(), m = A.mats;
+    const body = fowl === 'duck' ? m.dBody : m.cBody;
+    orb(g, body, 0, 0.5, 0, 0.42, 0.46, 0.4);            // 圆身
+    orb(g, body, 0, 0.92, 0.16, 0.26, 0.25, 0.24);       // 小头
+    enemyEyes(g, m.fRim, m.fIris, 0.11, 0.98, 0.34, 0.25, 0.8);
+    // 扁喙（朝前突出的小扁球）
+    orb(g, m.fBeak, 0, 0.88, 0.42, 0.11, 0.07, 0.13);
+    // 两侧扁翅膀
+    orb(g, body, -0.38, 0.52, -0.02, 0.1, 0.26, 0.22);
+    orb(g, body,  0.38, 0.52, -0.02, 0.1, 0.26, 0.22);
+    // 细黄腿
+    for (const sx of [-1, 1]) {
+      tube(g, m.fLeg, sx * 0.13, 0.12, 0.02, 0.035, 0.035, 0.24, 6);
+    }
+    if (fowl === 'chicken') {
+      // 头顶红冠：三粒小圆簇
+      orb(g, m.cComb, -0.08, 1.18, 0.14, 0.07, 0.09, 0.06);
+      orb(g, m.cComb,  0.0, 1.22, 0.15, 0.08, 0.11, 0.07);
+      orb(g, m.cComb,  0.08, 1.18, 0.14, 0.07, 0.09, 0.06);
+    } else {
+      // 鸭尾：上翘扁羽
+      orb(g, m.dBody, 0, 0.6, -0.4, 0.16, 0.1, 0.2);
+    }
+  }
+
   function makeFoxFigure(g, elite) {
     const A = getEnemyAssets(), m = A.mats;
     const fur = elite ? m.eFur : m.fFur, dark = elite ? m.eDark : m.fDark;
@@ -3242,6 +3308,7 @@
     else if (look.fig === 'boss') { makeBossFigure(fig); attachBossFigureGlb(g, fig); }
     else if (look.fig === 'deer') makeDeerFigure(fig);
     else if (look.fig === 'coral') makeCoralFigure(fig);
+    else if (look.fig === 'fowl') makeFowlFigure(fig, look.fowl);
     else makeFoxFigure(fig, kind === 'elite');
     fig.scale.setScalar(look.scale);
     g.add(fig);
@@ -3337,9 +3404,9 @@
     return { x: bx, z: bz };
   }
 
-  function spawnEnemy(kind, fixedR) {
+  function spawnEnemy(kind, fixedR, fixedPos) {
     const d = ENEMY_DEF[kind];
-    const pos = spawnPos(fixedR || 11.6, fixedR ? 0.6 : 2.2);
+    const pos = fixedPos || spawnPos(fixedR || 11.6, fixedR ? 0.6 : 2.2);
     const variant = kind === 'bat' && Math.random() < 0.4;
     const group = buildEnemyMesh(kind, variant);
     group.position.set(pos.x, 0.01, pos.z);
@@ -3365,7 +3432,7 @@
       aura: group.userData.aura || null, bar: null, barFill: null,
       ai: 'chase', aiT: 0, dashX: 0, dashZ: 0, warn: group.userData.warnRing || null, attackAlt: false,
       alert: group.userData.alert || null, shootCd: 1 + Math.random() * 1.5, leapT: 0, vy: 0, hopY: 0,
-      neutral: kind === 'calf', agroT: 0, wanderA: Math.random() * 6.28, wanderT: Math.random() * 3
+      neutral: kind === 'calf' || kind === 'chicken' || kind === 'duck', agroT: 0, wanderA: Math.random() * 6.28, wanderT: Math.random() * 3
     };
     if (elite || boss) {
       e.bar = makeEliteBar(boss ? 0xff2626 : 0xff3030);
@@ -3379,6 +3446,18 @@
   }
 
   function isNightNow() { return dayT >= NIGHT_START && dayT < NIGHT_END; }
+
+  // 点位是否在可涉水水塘内
+  function inWater(x, z) {
+    for (const p of waterPools) { const dx = x - p.x, dz = z - p.z; if (dx * dx + dz * dz < p.r * p.r) return true; }
+    return false;
+  }
+  // 离点位最近的水塘（家禽就近下水用）；无水塘返回 null
+  function nearestPool(x, z) {
+    let best = null, bd = Infinity;
+    for (const p of waterPools) { const dx = x - p.x, dz = z - p.z, d = dx * dx + dz * dz; if (d < bd) { bd = d; best = p; } }
+    return best;
+  }
 
   function updateLevel2Spawner(dt) {
     const night = isNightNow();
@@ -3410,11 +3489,23 @@
         else if (!hasCoral && elapsed > 40) { spawnEnemy('elite_coral', 10.5); toast('蓝发珊瑚精英出现！', true); SFX.elite(); }
       }
     } else {
-      // 白天：只缓慢补温顺中立生物；不主动刷敌对
+      // 白天：只缓慢补温顺中立生物（兔/鸡/鸭）；不主动刷敌对。家禽就近水塘活动
       peaceTimer -= dt;
       if (peace.length < L2_PEACE_MAX && peaceTimer <= 0) {
         peaceTimer = 2 + Math.random() * 2;
-        spawnEnemy('calf');
+        const r = Math.random();
+        let kind = 'calf';
+        if (r < 0.30) kind = 'chicken';
+        else if (r < 0.55) kind = 'duck';
+        let pos = null;
+        if (kind !== 'calf') {
+          const pool = nearestPool(P.x, P.z);
+          if (pool) {
+            const a = Math.random() * Math.PI * 2, rr = pool.r + 0.6 + Math.random() * 1.4;
+            pos = { x: pool.x + Math.cos(a) * rr, z: pool.z + Math.sin(a) * rr };
+          }
+        }
+        spawnEnemy(kind, null, pos);
       }
     }
   }
@@ -4009,7 +4100,11 @@
 
   function collectResource(r) {
     r.active = false; r.mesh.visible = false;
-    P.mats++;                                   // 累计材料数（后续做武器/防装用）
+    // 按种类累计分类材料：浆果(0) / 草药(1) / 矿石(2)；P.mats 为三类合计（兼容旧计数与 HUD）
+    if (r.kind === 0) { P.matBerry++; P.hunger = Math.min(HUNGER_MAX, P.hunger + BERRY_FOOD); }
+    else if (r.kind === 1) P.matHerb++;
+    else P.matOre++;
+    P.mats = P.matBerry + P.matHerb + P.matOre;
     gainXp(RES_XP);                             // 折算经验喂体型成长
     const col = r.kind === 0 ? '#ff7a6b' : (r.kind === 1 ? '#8fe87a' : '#c2c2d0');
     spawnBurst(r.x, 0.7, r.z, col, 8, 2.6, 0.3, 0.45);
@@ -4023,6 +4118,47 @@
       r.mesh.rotation.y += dt * 1.4;
       const dx = P.x - r.x, dz = P.z - r.z;
       if (dx * dx + dz * dz < 1.3 * 1.3) collectResource(r);
+    }
+  }
+
+  // 生肉掉落物：击杀家禽后弹出，拾取补充饱食度
+  function dropFood(x, z) {
+    let slot = null;
+    for (const f of foods) if (!f.active) { slot = f; break; }
+    if (!slot) return;
+    slot.active = true; slot.life = FOOD_LIFE;
+    const a = Math.random() * Math.PI * 2, sp = 1 + Math.random() * 1.6;
+    slot.vx = Math.cos(a) * sp; slot.vz = Math.sin(a) * sp; slot.vt = 0.3;
+    slot.x = x; slot.z = z;
+    slot.mesh.visible = true; slot.mesh.position.set(x, 0.5, z);
+  }
+
+  function collectFood(f) {
+    f.active = false; f.mesh.visible = false;
+    P.hunger = Math.min(HUNGER_MAX, P.hunger + MEAT_FOOD);
+    spawnBurst(f.x, 0.6, f.z, '#ff9a8a', 8, 2.4, 0.3, 0.42);
+  }
+
+  function updateFoods(dt) {
+    for (const f of foods) {
+      if (!f.active) continue;
+      f.phase += dt;
+      f.life -= dt;
+      if (f.life <= 0) { f.active = false; f.mesh.visible = false; continue; }
+      if (f.vt > 0) {
+        f.vt -= dt;
+        f.x += f.vx * dt; f.z += f.vz * dt;
+        f.vx *= Math.max(0, 1 - 4 * dt); f.vz *= Math.max(0, 1 - 4 * dt);
+      }
+      const dx = P.x - f.x, dz = P.z - f.z, d2 = dx * dx + dz * dz;
+      if (d2 < S.pickup * S.pickup) {   // 沿用经验拾取范围，靠近即吸来
+        const d = Math.sqrt(d2) || 0.001;
+        f.x += dx / d * Math.min(d, 6 * dt); f.z += dz / d * Math.min(d, 6 * dt);
+      }
+      f.mesh.position.set(f.x, 0.5 + Math.sin(f.phase * 3) * 0.08, f.z);
+      f.core.rotation.y += dt * 3;
+      f.mesh.visible = f.life > 4 || Math.sin(f.life * 16) > -0.3;
+      if (d2 < 1.15 * 1.15) collectFood(f);
     }
   }
 
@@ -4090,8 +4226,10 @@
       e.wonFired = false;
     } else {
       const y = e.kind === 'bat' ? 0.7 : e.r * 0.9 + 0.3;
-      spawnBurst(e.x, y, e.z, e.kind === 'bat' ? '#ffb3d1' : (e.kind === 'brute' ? '#ffb07a' : '#ffe08a'), 6, 3.2, 0.34, 0.55);
-      if (e.kind === 'brute') dropGem(e.x, e.z, 3, true);
+      const fowl = e.kind === 'chicken' || e.kind === 'duck';
+      spawnBurst(e.x, y, e.z, fowl ? '#ff9a8a' : (e.kind === 'bat' ? '#ffb3d1' : (e.kind === 'brute' ? '#ffb07a' : '#ffe08a')), 6, 3.2, 0.34, 0.55);
+      if (fowl) dropFood(e.x, e.z);                 // 家禽掉生肉
+      else if (e.kind === 'brute') dropGem(e.x, e.z, 3, true);
       else dropGem(e.x, e.z, 1, false);
       hitSfx();
     }
@@ -4437,6 +4575,18 @@
   }
   function heal(v) { P.hp = Math.min(S.maxHp, P.hp + v); }
 
+  // MC 式饥饿：饱食随时间消耗；归零缓慢掉血，饱食充足时缓慢回血（仅第二关）
+  function updateHunger(dt) {
+    if (level !== 2 || state !== 'playing') return;
+    P.hunger = Math.max(0, P.hunger - HUNGER_DRAIN * dt);
+    if (P.hunger <= 0) {
+      P.hp -= STARVE_HP * dt;
+      if (P.hp <= 0) { P.hp = 0; finishRun(false); }
+    } else if (P.hunger >= REGEN_HUNGER && P.hp < S.maxHp) {
+      P.hp = Math.min(S.maxHp, P.hp + REGEN_HP * dt);
+    }
+  }
+
   function hurtPlayer(dmg, src) {
     if (P.hurtCd > 0 || P.rollT > 0 || state !== 'playing') return;
     P.hp -= dmg;
@@ -4597,8 +4747,9 @@
       }
       spawnBurst(P.x, 0.3, P.z, '#c9f2ff', 1, 0.7, 0.26, 0.3, 0.2);
     } else if (moving) {
-      P.x += ix * S.speed * dt;
-      P.z += iz * S.speed * dt;
+      const wSlow = inWater(P.x, P.z) ? WATER_SLOW : 1;   // 涉水减速
+      P.x += ix * S.speed * wSlow * dt;
+      P.z += iz * S.speed * wSlow * dt;
       clampPlayer();
       const ty = Math.atan2(ix, iz);
       let dyaw = ((ty - P.yaw + Math.PI * 3) % (Math.PI * 2)) - Math.PI;
@@ -4679,6 +4830,12 @@
     updateResources(dt);
     if (state !== 'playing') return;
 
+    updateFoods(dt);
+    if (state !== 'playing') return;
+
+    updateHunger(dt);
+    if (state !== 'playing') return;
+
     // 胜利条件改为：击败本关 Boss 才通关；时间到不再自动判胜（Boss 在 BOSS_AT 登场，
     // 倒地消散动画播完后由 updateDeath 内触发 finishRun(true) 延迟结算）。
     applyPlayerAnim(dt);
@@ -4732,9 +4889,23 @@
           }
         } else {
           e.wanderT -= dt;
-          if (e.wanderT <= 0) { e.wanderA = Math.random() * 6.28; e.wanderT = 2 + Math.random() * 3; }
+          const isFowl = e.kind === 'chicken' || e.kind === 'duck';
+          let inP = false;
+          if (isFowl) {
+            const pool = nearestPool(e.x, e.z);
+            if (pool) {
+              const pdx = pool.x - e.x, pdz = pool.z - e.z, pd = Math.hypot(pdx, pdz) || 1;
+              inP = inWater(e.x, e.z);
+              if (e.kind === 'duck' && !inP && pd > pool.r * 0.4) {
+                e.wanderA = Math.atan2(pdx, pdz);   // 鸭游向水塘
+              } else if (e.kind === 'chicken' && inP) {
+                e.wanderA = Math.atan2(-pdx, -pdz); // 鸡回到岸边，不下深水
+              } else if (e.wanderT <= 0) { e.wanderA = Math.random() * 6.28; e.wanderT = 2 + Math.random() * 3; }
+            } else if (e.wanderT <= 0) { e.wanderA = Math.random() * 6.28; e.wanderT = 2 + Math.random() * 3; }
+          } else if (e.wanderT <= 0) { e.wanderA = Math.random() * 6.28; e.wanderT = 2 + Math.random() * 3; }
           if (d < 5) e.wanderA = Math.atan2(-dx, -dz);
-          const sp = e.speed * 0.5;
+          let sp = e.speed * 0.5;
+          if (inP) sp *= WATER_SLOW;              // 水中减速/漂浮
           e.x += Math.sin(e.wanderA) * sp * dt;
           e.z += Math.cos(e.wanderA) * sp * dt;
           pushOut(e, e.r * 0.55);
@@ -5553,6 +5724,7 @@
     P.x = 0; P.z = 0; P.yaw = 0.5; P.hp = S.maxHp; P.hurtCd = 0; P.fireT = 0.25;
     P.walkPhase = 0; P.moveBlend = 0; P.kick = 0; P.dustT = 0;
     P.xp = 0; P.level = 1; P.xpNext = 5; P.pendingLv = 0; P.bladePhase = 0; P.mats = 0;
+    P.hunger = HUNGER_MAX; P.matBerry = 0; P.matHerb = 0; P.matOre = 0;
     peaceTimer = 0; nightTimer = 0;
     P.lookX = 0; P.lookY = 0; P.blinkT = 0; P.blinkNext = 2.5;
     P.y = 0; P.vy = 0; P.jumpsUsed = 0; P.jumpPressAt = -9; P.landK = 0;
@@ -5584,6 +5756,7 @@
     for (let i = 0; i < waves.length; i++) { waves[i].active = false; waves[i].mesh.visible = false; }
     for (let i = 0; i < gems.length; i++) { gems[i].active = false; gems[i].mesh.visible = false; }
     for (let i = 0; i < resources.length; i++) { resources[i].active = false; resources[i].mesh.visible = false; }
+    for (let i = 0; i < foods.length; i++) { foods[i].active = false; foods[i].mesh.visible = false; }
     for (let i = 0; i < parts.length; i++) { parts[i].life = 0; parts[i].mesh.visible = false; }
     for (let i = 0; i < blades.length; i++) blades[i].g.visible = false;
     gemCursor = 0; partCursor = 0;
@@ -5720,6 +5893,9 @@
       const bt = bodyScale.toFixed(1);
       if (bt !== hudCache.body) { bodyText.textContent = bt + 'x'; hudCache.body = bt; }
     }
+    hungerPill.hidden = level !== 2;
+    const hg = Math.ceil(P.hunger);
+    if (level === 2 && hg !== hudCache.hunger) { hungerText.textContent = hg; hudCache.hunger = hg; }
     matsPill.hidden = level !== 2;
     if (level === 2 && P.mats !== hudCache.mats) { matsText.textContent = P.mats; hudCache.mats = P.mats; }
     const xpW = Math.round(clamp(P.xp / P.xpNext, 0, 1) * 100);
@@ -6585,6 +6761,8 @@
     get l2Count() { return level2Group ? level2Group.children.length : 0; },
     get enemies() { return enemies; }, get projs() { return projs; }, get gems() { return gems; },
     get resources() { return resources; }, get mats() { return P.mats; },
+    get hunger() { return P.hunger; }, get matBerry() { return P.matBerry; }, get matHerb() { return P.matHerb; }, get matOre() { return P.matOre; },
+    get foods() { return foods; }, get waterPools() { return waterPools; }, inWater, dropFood,
     get isNight() { return isNightNow(); },
     get elapsed() { return elapsed; }, get kills() { return kills; }, get taken() { return taken; },
     start: startGame, menu: backToMenu, pick: pickCard, finish: finishRun, jump: doJump, roll: doRoll, setModel: setPlayerModel, hit: hitEnemy,
