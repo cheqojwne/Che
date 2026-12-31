@@ -293,6 +293,25 @@
   .roll-btn .roll-num{position:absolute;inset:0;z-index:3;display:none;align-items:center;justify-content:center;font-size:19px;font-weight:800;color:#fff;text-shadow:0 2px 6px rgba(0,0,0,.8);font-variant-numeric:tabular-nums}
   .roll-btn.cool .roll-num{display:flex}
 
+  /* ---------- 近战挥击按钮（第二关小奶蛙） ---------- */
+  .atk-btn{
+    width:64px;height:64px;border-radius:50%;padding:0;cursor:pointer;
+    display:none;flex-direction:column;align-items:center;justify-content:center;gap:1px;
+    color:#062a14;font-weight:800;font-size:12px;letter-spacing:1px;
+    background:radial-gradient(circle at 35% 28%, #d9ffd6, #5cc96a 62%, #2f9e46);
+    border:2px solid rgba(255,255,255,.6);
+    box-shadow:0 8px 22px rgba(0,0,0,.38), inset 0 1px 0 rgba(255,255,255,.6);
+    touch-action:none;-webkit-user-select:none;user-select:none;overflow:hidden;
+    transition:transform .1s ease;
+  }
+  .atk-btn:active{transform:scale(.92)}
+  .atk-btn svg{width:22px;height:22px;display:block}
+  .atk-btn .atk-key{
+    position:absolute;top:6px;right:7px;z-index:2;min-width:17px;padding:1px 4px;border-radius:6px;
+    background:rgba(8,26,12,.55);border:1px solid rgba(255,255,255,.35);color:#fff;font-size:10px;line-height:1.35;text-align:center;
+  }
+  body.touch .atk-btn .atk-key{display:none}
+
   /* ---------- 大招按钮 ---------- */
   .ult-btn{
     width:76px;height:76px;border-radius:50%;padding:0;cursor:pointer;
@@ -525,6 +544,11 @@
       <span class="roll-key kbd-hint">Shift</span>
       <span class="roll-num" id="rollNum"></span>
     </button>
+    <button class="atk-btn" id="atkBtn" type="button" aria-label="近战挥击（F / 鼠标左键）" title="近战挥击（F / 鼠标左键）">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 17 17 6"/><path d="M14 4h6v6"/><path d="M7 20l3-3"/></svg>
+      <span>挥击</span>
+      <span class="atk-key kbd-hint">F</span>
+    </button>
   </div>
   <div class="toast" id="toast"></div>
   <div class="overlay hidden" id="overlay"></div>
@@ -569,7 +593,7 @@
   const BEST_KEY = 'survival3d-best-v1';
   const MUTE_KEY = 'survival3d-mute';
   const MODEL_KEY = 'survival3d-model-v1';
-  const GAME_VER = 'v1.24';          // 发布新版本时改这里：菜单会显示，旧缓存页面也会自动检测更新
+  const GAME_VER = 'v1.26';          // 发布新版本时改这里：菜单会显示，旧缓存页面也会自动检测更新
 
   // 跳跃手感
   const GRAVITY = 26;            // 重力加速度
@@ -583,6 +607,18 @@
     girlKick: { cd: 14.0, dmgMul: 5.0, hpPct: 0.35, splashR: 2.2, splashMul: 1.6 },  // 少女地面：瞬移飞踢（小怪秒杀 / 大怪重创）
     girlSlam: { cd: 22.0, dmgMul: 5.5, radius: 4.6, diveDur: 0.18 }                   // 少女二连跳空中：俯冲砸地（冷却必须 > 飞踢）
   };
+  // 第二关小奶蛙专属招式（MC 式手动近战，参考第一关大奶蛙）
+  const FROG_MELEE_R = 1.7;        // 近身挥击命中半径
+  const FROG_MELEE_CD = 0.42;      // 平 A 挥击冷却（秒）
+  const FROG_MELEE_MUL = 1.0;      // 平 A 伤害倍率
+  const FROG_DASH_CD = 6.0;        // 蛮蛙冲撞冷却
+  const FROG_DASH_DUR = 0.34;      // 冲撞冲刺时长
+  const FROG_DASH_DIST = 3.8;      // 冲撞冲刺距离
+  const FROG_DASH_MUL = 1.7;       // 冲撞伤害倍率
+  const FROG_SLAM_LV = 5;          // 呱呱震地解锁等级
+  const FROG_SLAM_CD = 12.0;       // 震地冷却
+  const FROG_SLAM_R = 4.2;         // 震地命中半径
+  const FROG_SLAM_MUL = 2.4;       // 震地伤害倍率
   const FREEZE_DUR = 4.0;          // 冰冻石：冻结全场怪物秒数
   const PICKUP_MAX = 3;            // 场上道具池大小（同时最多存在 2 个）
   const PICKUP_LIFE = 26;          // 道具存在秒数（最后 4 秒闪烁消失）
@@ -657,6 +693,9 @@
   const BOSS_ORB_R = 0.5;        // 子弹命中半径
   const BOSS_ORB_Y = 0.72;        // 子弹飞行高度
   const BOSS_ORB_LIFE = 4.0;      // 子弹存活时长（飞出场地后销毁）
+  const BOSS_ORB_WAVES = 3;        // 大笑后连续发射的弹幕波数（避免单圈太好躲）
+  const BOSS_ORB_WAVE_GAP = 0.55;  // 相邻两波间隔（秒）
+  const BOSS_ORB_WAVE_ACCEL = 0.08; // 后续每波子弹提速比例（威慑递增）
 
   const UPGRADES = [
     { id: 'dmg', name: '能量增幅', tag: '攻击', max: 5, desc: '所有攻击伤害 +25%', apply() { S.dmg *= 1.25; } },
@@ -698,7 +737,7 @@
   const matsPill = $('matsPill'), matsText = $('matsText');
   const dayPill = $('dayPill'), dayName = $('dayName'), dayText = $('dayText');
   const xpFill = $('xpFill'), xpText = $('xpText'), lvlChip = $('lvlChip');
-  const pauseBtn = $('pauseBtn'), muteBtn = $('muteBtn'), jumpBtn = $('jumpBtn'), rollBtn = $('rollBtn');
+  const pauseBtn = $('pauseBtn'), muteBtn = $('muteBtn'), jumpBtn = $('jumpBtn'), rollBtn = $('rollBtn'), atkBtn = $('atkBtn');
   const ultBtn = $('ultBtn'), ultCdEl = $('ultCd'), ultTxtEl = $('ultTxt'), ultNumEl = $('ultNum'), freezeFx = $('freezeFx');
   const rollNumEl = $('rollNum');
   const joyEl = $('joy'), joyKnob = $('joyKnob');
@@ -749,7 +788,8 @@
     x: 0, z: 0, yaw: 0.5, hp: 100, hurtCd: 0, fireT: 0.3, walkPhase: 0, moveBlend: 0, kick: 0,
     dustT: 0, xp: 0, level: 1, xpNext: 5, pendingLv: 0, bladePhase: 0, lookX: 0, lookY: 0,
     blinkT: 0, blinkNext: 2.5, y: 0, vy: 0, jumpsUsed: 0, jumpPressAt: -9, landK: 0,
-    rollT: 0, rollCd: 0, rollDX: 0, rollDZ: 0, rollFxT: 0, mats: 0
+    rollT: 0, rollCd: 0, rollDX: 0, rollDZ: 0, rollFxT: 0, mats: 0,
+    atkT: 0, dashT: 0, dashDX: 0, dashDZ: 0, dashHits: null
   };
   const ult = { cd: 0, cdMax: 0, active: 0, spin: 0, slam: null };   // 大招状态：冷却 / 少年双刀剩余秒数 / 少女砸地俯冲
   const keys = Object.create(null);
@@ -1703,7 +1743,7 @@
     }
 
     // 敌方弹幕池：Boss 大笑吐出的一圈红橙光弹（区别于玩家金色弹）
-    const ORB_MAX = 36;
+    const ORB_MAX = 72;
     for (let i = 0; i < ORB_MAX; i++) {
       const g = new THREE.Group();
       const core = new THREE.Mesh(GEO.projCore, MAT.orbCore);
@@ -3474,6 +3514,65 @@
     SFX.slash();
   }
 
+  // ===== 第二关小奶蛙：MC 式手动近战（招式参考第一关大奶蛙） =====
+  function isFrogLevel() { return level === 2; }
+
+  // 平 A：近身挥击，手动触发
+  function frogMelee() {
+    if (P.atkT > 0) return false;
+    P.atkT = FROG_MELEE_CD;
+    P.kick = 1;
+    let hits = 0;
+    for (let i = 0; i < enemies.length; i++) {
+      const e = enemies[i]; if (e.dead) continue;
+      const dx = e.x - P.x, dz = e.z - P.z, rr = FROG_MELEE_R + e.r * 0.5, d2 = dx * dx + dz * dz;
+      if (d2 > rr * rr) continue;
+      const crit = Math.random() < S.crit;
+      hitEnemy(e, S.dmg * FROG_MELEE_MUL * (crit ? S.critMul : 1), crit, dx || 0.01, dz || 0.01, e.elite ? 1.2 : 3.2);
+      hits++;
+      spawnBurst(e.x, 0.9, e.z, crit ? '#fff6c2' : '#bff0c9', crit ? 5 : 3, 2.8, 0.24, 0.34);
+    }
+    if (hits) camShake = Math.max(camShake, 0.12);
+    SFX.slash();
+    return true;
+  }
+
+  // 蛮蛙冲撞（基础技能）：朝面朝方向冲刺，撞飞路径上的怪物
+  function frogCharge() {
+    if (P.dashT > 0) return false;
+    P.dashT = FROG_DASH_DUR;
+    P.dashDX = Math.sin(P.yaw); P.dashDZ = Math.cos(P.yaw);
+    P.dashHits = new Set();
+    P.hurtCd = Math.max(P.hurtCd, FROG_DASH_DUR + 0.15);
+    setUltCooldown(FROG_DASH_CD);
+    spawnBurst(P.x, 0.25, P.z, '#c9f2ff', 8, 2.2, 0.3, 0.36);
+    SFX.ultBoy();
+    return true;
+  }
+
+  // 呱呱震地（Lv.FROG_SLAM_LV 解锁）：近身一圈水波震击
+  function frogSlam() {
+  const R = FROG_SLAM_R;
+    P.dashT = 0; P.dashHits = null;
+    P.hurtCd = Math.max(P.hurtCd, 0.5);
+    for (let i = 0; i < enemies.length; i++) {
+      const e = enemies[i]; if (e.dead) continue;
+      const dx = e.x - P.x, dz = e.z - P.z, d = Math.hypot(dx, dz);
+      if (d > R + e.r * 0.5) continue;
+      const crit = Math.random() < S.crit;
+      hitEnemy(e, S.dmg * FROG_SLAM_MUL * (crit ? S.critMul : 1), crit, dx || 0.01, dz || 0.01, e.elite ? 2.2 : 7.0);
+      spawnBurst(e.x, 0.9, e.z, '#bff2ff', 6, 3.4, 0.34, 0.5);
+    }
+    spawnShock(P.x, P.z, R, '#9fe8ff', 0.62);
+    spawnShock(P.x, P.z, R * 0.62, '#ffe08a', 0.5);
+    spawnBurst(P.x, 0.5, P.z, '#d9f6ff', 16, 5.4, 0.55, 0.66);
+    camShake = Math.max(camShake, 0.6);
+    P.kick = 1;
+    setUltCooldown(FROG_SLAM_CD);
+    SFX.slam();
+    return true;
+  }
+
   // 少女大招（地面）：瞬移到怪物身后踢击 —— 小怪秒杀、大怪重创；怪物多时优先大怪
   function pickKickTarget() {
     let best = null, bs = Infinity;
@@ -3587,6 +3686,11 @@
     if (state !== 'playing') return false;
     if (ult.slam && ult.slam.on) return false;
     if (ult.cd > 0) { toast(`大招冷却中 · 还需 ${Math.ceil(ult.cd)} 秒`, true); return false; }
+    // 第二关小奶蛙：禁用 girl/boy 飞踢/砸地/双刀，走蛙系专属招式
+    if (isFrogLevel()) {
+      if (P.level >= FROG_SLAM_LV && P.y > 0.05) return frogSlam();  // 空中 + 已解锁 → 呱呱震地
+      return frogCharge();                                            // 地面（或未解锁）→ 蛮蛙冲撞
+    }
     if (modelId === 'boy') {
       if (ult.active > 0) return false;
       ult.active = ULT.boy.dur;
@@ -4266,6 +4370,7 @@
     dayT += dt / (level === 2 ? L2_DAY_LEN : DAY_LEN); if (dayT >= 1) dayT -= 1;   // 一局 = 一昼夜（第二关节奏更慢）
     P.hurtCd = Math.max(0, P.hurtCd - dt);
     P.rollCd = Math.max(0, P.rollCd - dt);
+    P.atkT = Math.max(0, P.atkT - dt);
     P.fireT -= dt;
     P.kick = Math.max(0, P.kick - dt * 6.5);
     if (S.regen > 0 && P.hp < S.maxHp) P.hp = Math.min(S.maxHp, P.hp + S.regen * dt);
@@ -4292,6 +4397,26 @@
       P.moveBlend = 1;
       P.rollFxT -= dt;
       if (P.rollFxT <= 0) { P.rollFxT = 0.05; spawnBurst(P.x, 0.35, P.z, '#cfe8ff', 1, 0.7, 0.28, 0.3, 0.2); }
+    } else if (P.dashT > 0) {
+      // 蛮蛙冲撞：沿冲刺方向高速位移，撞飞路径上的怪物（每只只撞一次）
+      P.dashT = Math.max(0, P.dashT - dt);
+      const dashSpeed = FROG_DASH_DIST / FROG_DASH_DUR;
+      P.x += P.dashDX * dashSpeed * dt;
+      P.z += P.dashDZ * dashSpeed * dt;
+      clampPlayer();
+      P.yaw = Math.atan2(P.dashDX, P.dashDZ);
+      P.moveBlend = 1;
+      for (let i = 0; i < enemies.length; i++) {
+        const e = enemies[i]; if (e.dead) continue;
+        if (P.dashHits && P.dashHits.has(e)) continue;
+        const dx = e.x - P.x, dz = e.z - P.z, rr = 1.5 + e.r * 0.5, d2 = dx * dx + dz * dz;
+        if (d2 > rr * rr) continue;
+        P.dashHits.add(e);
+        const crit = Math.random() < S.crit;
+        hitEnemy(e, S.dmg * FROG_DASH_MUL * (crit ? S.critMul : 1), crit, dx || 0.01, dz || 0.01, e.elite ? 1.6 : 5.0);
+        spawnBurst(e.x, 0.9, e.z, '#c9f2ff', 5, 3.2, 0.28, 0.4);
+      }
+      spawnBurst(P.x, 0.3, P.z, '#c9f2ff', 1, 0.7, 0.26, 0.3, 0.2);
     } else if (moving) {
       P.x += ix * S.speed * dt;
       P.z += iz * S.speed * dt;
@@ -4323,9 +4448,11 @@
       }
     }
 
-    // ----- 自动攻击（少年大招期间改为近战双刀斩击） -----
+    // ----- 自动攻击（第二关为 MC 式手动近战，不自动开枪；少年大招期间改为近战双刀斩击） -----
     if (P.fireT <= 0) {
-      if (modelId === 'boy' && ult.active > 0) {
+      if (isFrogLevel()) {
+        // 小奶蛙：等待手动平 A（frogMelee），不自动远程射击
+      } else if (modelId === 'boy' && ult.active > 0) {
         meleeSlash();
         P.fireT = 1 / (S.fireRate * ULT.boy.slashRate);
         P.kick = 1;
@@ -4484,11 +4611,23 @@
           SFX.laugh();
         }
       } else if (e.ai === 'laugh') {
-        // 大笑结束 → 吐出一圈纯红色子弹（走位/跳跃/翻滚可躲）
+        // 大笑结束 → 进入连续弹幕波次（多波红弹，走位/跳跃/翻滚可躲）
         if (e.aiT <= 0) {
-          spawnBossOrbs(e.x, e.z);
-          e.ai = 'recover'; e.aiT = BOSS_RECOVER;
-          if (e.warn) e.warn.visible = false;
+          e.ai = 'orbVolley'; e.aiT = BOSS_ORB_WAVE_GAP;
+          e.orbWaves = BOSS_ORB_WAVES; e.orbWaveIdx = 0;
+          e.orbBase = Math.random() * Math.PI * 2;
+        }
+      } else if (e.ai === 'orbVolley') {
+        // 站定逐波吐弹：每波错开半格、略提速，打完再恢复追击
+        if (e.aiT <= 0) {
+          spawnBossOrbs(e.x, e.z, e.orbBase + e.orbWaveIdx * (Math.PI / BOSS_ORB_COUNT), e.orbWaveIdx);
+          e.orbWaveIdx++; e.orbWaves--;
+          if (e.orbWaves > 0) {
+            e.aiT = BOSS_ORB_WAVE_GAP;
+          } else {
+            e.ai = 'recover'; e.aiT = BOSS_RECOVER;
+            if (e.warn) e.warn.visible = false;
+          }
         }
       } else if (e.ai === 'recover') {
         if (e.aiT <= 0) { e.ai = 'chase'; e.aiT = 1.2 + Math.random() * 0.8; }
@@ -4508,16 +4647,17 @@
       s.mesh.visible = true;
     }
 
-    // 大笑后向四周均匀吐出一圈红橙光弹
-    function spawnBossOrbs(x, z) {
-      const base = Math.random() * Math.PI * 2;   // 随机起角，避免每圈弹道对齐
+    // 大笑后向四周均匀吐出一圈红橙光弹；base 为起角，waveIdx 用于逐波提速
+    function spawnBossOrbs(x, z, base, waveIdx) {
+      base = base || 0;
+      const sp = BOSS_ORB_SPEED * (1 + BOSS_ORB_WAVE_ACCEL * (waveIdx || 0));
       for (let i = 0; i < BOSS_ORB_COUNT; i++) {
         const o = enemyOrbs.find(q => !q.active);
         if (!o) break;
         const a = base + (i / BOSS_ORB_COUNT) * Math.PI * 2;
         o.active = true; o.x = x; o.z = z;
-        o.vx = Math.sin(a) * BOSS_ORB_SPEED;
-        o.vz = Math.cos(a) * BOSS_ORB_SPEED;
+        o.vx = Math.sin(a) * sp;
+        o.vz = Math.cos(a) * sp;
         o.life = BOSS_ORB_LIFE; o.hit = false;
         o.mesh.visible = true;
         o.mesh.position.set(x, BOSS_ORB_Y, z);
@@ -5136,6 +5276,7 @@
     P.lookX = 0; P.lookY = 0; P.blinkT = 0; P.blinkNext = 2.5;
     P.y = 0; P.vy = 0; P.jumpsUsed = 0; P.jumpPressAt = -9; P.landK = 0;
     P.rollT = 0; P.rollCd = 0; P.rollDX = 0; P.rollDZ = 0; P.rollFxT = 0;
+    P.atkT = 0; P.dashT = 0; P.dashDX = 0; P.dashDZ = 0; P.dashHits = null;
     bossSpawned = false;
     setJumpBtnHot(false);
     ult.cd = 0; ult.cdMax = 0; ult.active = 0; ult.spin = 0; ult.slam = null;
@@ -5316,11 +5457,14 @@
     if (rollNumEl && rollNumEl.textContent !== num) rollNumEl.textContent = num;
   }
 
-  // 大招按钮：就绪（飞踢 / 砸地 / 双刀）/ 冷却倒计时（扇形遮罩）/ 少年双刀持续中
+  // 大招按钮：就绪（飞踢 / 砸地 / 双刀 / 蛙系冲撞 / 震地）/ 冷却倒计时（扇形遮罩）/ 少年双刀持续中
   function updateUltHud() {
     if (!ultBtn) return;
-    const gAir = modelId === 'girl' && ((P.y > 0.05 && P.jumpsUsed === 2) || (ult.slam && ult.slam.on));
-    let cls = 'ult-btn', txt = modelId === 'boy' ? '近战' : (gAir ? '砸地' : '飞踢'), num = '', rem = 0;
+    if (atkBtn) atkBtn.style.display = isFrogLevel() ? 'flex' : 'none';
+    const frog = isFrogLevel();
+    const frogSlamReady = frog && P.level >= FROG_SLAM_LV && P.y > 0.05;
+    const gAir = frog ? frogSlamReady : (modelId === 'girl' && ((P.y > 0.05 && P.jumpsUsed === 2) || (ult.slam && ult.slam.on)));
+    let cls = 'ult-btn', txt = frog ? (frogSlamReady ? '震地' : '冲撞') : (modelId === 'boy' ? '近战' : (gAir ? '砸地' : '飞踢')), num = '', rem = 0;
     if (modelId === 'boy' && ult.active > 0) {
       cls += ' active'; num = ult.active.toFixed(1);
     } else if (ult.cd > 0) {
@@ -5443,6 +5587,18 @@
     ultBtn.addEventListener('pointerdown', (e) => { e.preventDefault(); e.stopPropagation(); tryUlt(); ultBtn.blur(); });
     ultBtn.addEventListener('click', (e) => { e.preventDefault(); });
     ultBtn.addEventListener('contextmenu', (e) => e.preventDefault());
+    atkBtn.addEventListener('pointerdown', (e) => { e.preventDefault(); e.stopPropagation(); if (isFrogLevel()) frogMelee(); atkBtn.blur(); });
+    atkBtn.addEventListener('click', (e) => { e.preventDefault(); });
+    atkBtn.addEventListener('contextmenu', (e) => e.preventDefault());
+
+    // 桌面鼠标左键：第二关近战挥击（触屏走按钮，摇杆/UI 区域不触发）
+    window.addEventListener('pointerdown', (e) => {
+      if (state !== 'playing' || !isFrogLevel()) return;
+      if (e.pointerType === 'touch') return;
+      if (e.button !== 0) return;
+      if (e.target && e.target.closest && e.target.closest('button,.overlay,.cards,.joy,.icon-btn')) return;
+      frogMelee();
+    });
 
     window.addEventListener('pointerdown', joyStart, { passive: false });
     window.addEventListener('pointermove', joyMove, { passive: false });
@@ -5468,6 +5624,8 @@
         tryUlt();
       } else if (state === 'playing' && (c === 'ShiftLeft' || c === 'ShiftRight')) {
         doRoll();
+      } else if (state === 'playing' && c === 'KeyF') {
+        if (isFrogLevel()) frogMelee();
       } else if (state === 'levelup') {
         if (c === 'Digit1' || c === 'Numpad1') pickCard(0);
         else if (c === 'Digit2' || c === 'Numpad2') pickCard(1);
@@ -6152,6 +6310,7 @@
     get bgm() { return SFX.bgmState(); },
     get stingerLog() { return SFX.stingerLog; },
     useUlt: tryUlt, spawnPickup: (kind, x, z) => spawnPickup(kind, x, z, x != null),
+    level2: startLevel2, melee: frogMelee, frogLevel: isFrogLevel,
     get ult() { return ult; }, get pickups() { return pickups; }, get freezeT() { return freezeT; },
     get sky() { return { day: dayT, hour: dayHour(), phase: phaseLabel(), clock: dayClock(), rain: weather.rain, target: weather.target, wet: weather.wet, flash: weather.flash, state: weather.state, rolled: weather.rolled, force: weather.force, rainVisible: !!(rainFX && rainFX.group.visible) }; },
     setDay(v) { dayT = ((v % 1) + 1) % 1; },
