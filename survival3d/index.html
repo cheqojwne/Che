@@ -619,6 +619,8 @@
     <button class="btn ghost" id="retryBtn" type="button" hidden>重新加载</button>
   </div>
 
+<!-- 第二关地图 v2（程序化地形模块，由 buildLevel2Deco / terrainH / update 调用） -->
+<script src="./map2.js?v=2"></script>
 <!-- models3d.js（内嵌角色 GLB base64）改为进游戏前按需异步注入，不再阻塞首屏解析与引擎加载 -->
 <script>
 (() => {
@@ -639,7 +641,7 @@
   const BEST_KEY = 'survival3d-best-v1';
   const MUTE_KEY = 'survival3d-mute';
   const MODEL_KEY = 'survival3d-model-v1';
-  const GAME_VER = 'v1.35';          // 发布新版本时改这里：菜单会显示，旧缓存页面也会自动检测更新
+  const GAME_VER = 'v1.36';          // 发布新版本时改这里：菜单会显示，旧缓存页面也会自动检测更新
 
   // 跳跃手感
   const GRAVITY = 26;            // 重力加速度
@@ -724,6 +726,8 @@
     dmg: 13, fireRate: 2.1, projCount: 1, crit: 0.05, critMul: 2, pierce: 0, projSize: 1,
     blades: 0, speed: 6.4, maxHp: 100, regen: 0, leech: 0, pickup: 3.0, xpMul: 1, armor: 0
   };
+  // 装备带来的独立加成（生命固定值、攻击乘区）：体型成长重算时保留，不被覆盖
+  let equipHpBonus = 0, equipDmgMul = 1;
 
   const ENEMY_DEF = {
     slime: { hp: 18, speed: 3.3, dmg: 8, r: 0.52, xp: 1 },
@@ -736,8 +740,8 @@
     dart:  { hp: 26, speed: 4.2, dmg: 10, r: 0.5, xp: 2 },  // 远程飞行：空中盘旋，保持距离吐直线弹
     heavy: { hp: 125, speed: 2.1, dmg: 18, r: 1.05, xp: 4 }, // 近战坦克：高血高伤，缓慢冲撞
     elite: { hp: 230, speed: 3.0, dmg: 16, r: 1.75, xp: 8 },
-    elite_deer:  { hp: 320, speed: 3.2, dmg: 18, r: 1.5, xp: 12 }, // 粉发鹿角精英：自动追踪缓慢子弹，掩体躲避
-    elite_coral:{ hp: 320, speed: 3.0, dmg: 20, r: 1.5, xp: 12 }, // 蓝发珊瑚精英：跳跃落地蓝色水波，掩体/跳跃躲避
+    elite_deer:  { hp: 420, speed: 3.45, dmg: 24, r: 1.5, xp: 14 }, // 粉发鹿角精英：自动追踪缓慢子弹，掩体躲避（较难）
+    elite_coral:{ hp: 420, speed: 3.25, dmg: 26, r: 1.5, xp: 14 }, // 蓝发珊瑚精英：跳跃落地蓝色水波，掩体/跳跃躲避（较难）
     boss:  { hp: 6000, speed: 2.6, dmg: 34, r: 1.95, xp: 12 }
   };
 
@@ -790,13 +794,15 @@
 
   // MC 式合成台：采集材料（浆果/草药/矿石）→ 合成一件固定装备，每件只可做一次
   const CRAFT_RECIPES = [
-    { id: 'vest',   name: '皮甲背心', tag: '生存', icon: '🛡️', desc: '生命上限 +30，并立即回复 30 生命', cost: { berry: 6, herb: 0, ore: 0 }, apply() { S.maxHp += 30; heal(30); } },
+    { id: 'vest',   name: '皮甲背心', tag: '生存', icon: '🛡️', desc: '生命上限 +30，并立即回复 30 生命', cost: { berry: 6, herb: 0, ore: 0 }, apply() { equipHpBonus += 30; S.maxHp += 30; heal(30); } },
     { id: 'charm',  name: '草药护符', tag: '生存', icon: '🌿', desc: '每秒回复生命 +1.0',            cost: { berry: 0, herb: 5, ore: 0 }, apply() { S.regen += 1.0; } },
-    { id: 'axe',    name: '石战斧',   tag: '攻击', icon: '🪓', desc: '所有攻击伤害 +25%',          cost: { berry: 0, herb: 0, ore: 6 }, apply() { S.dmg *= 1.25; } },
+    { id: 'axe',    name: '石战斧',   tag: '攻击', icon: '🪓', desc: '所有攻击伤害 +25%',          cost: { berry: 0, herb: 0, ore: 6 }, apply() { equipDmgMul *= 1.25; S.dmg *= 1.25; } },
     { id: 'shield', name: '藤木圆盾', tag: '生存', icon: '🪵', desc: '受到伤害减免 15%',          cost: { berry: 0, herb: 3, ore: 4 }, apply() { S.armor = Math.min(0.5, S.armor + 0.15); } },
     { id: 'boots',  name: '浆果皮靴', tag: '成长', icon: '👢', desc: '移动速度 +10%',            cost: { berry: 4, herb: 2, ore: 0 }, apply() { S.speed *= 1.10; } }
   ];
   const CRAFT_RADIUS = 2.4;   // 走近合成台的交互半径
+  // 装备掉落物按标签配色：生存=青盾、攻击=橙斧、成长=绿靴
+  const EQUIP_TAG_COLOR = { '生存': 0x5ec6ff, '攻击': 0xff8a5a, '成长': 0x7be08a };
 
   // Three.js：优先本地同源副本（无跨域握手、不受外部 CDN 抖动影响），外部 CDN 仅作回退兜底
   const THREE_CDNS = [
@@ -846,13 +852,13 @@
   let glbMode = false;        // 当前主角是否使用 GLB 模型
   let GLOW_TEX;
   const GEO = {}, MAT = {};
-  const enemies = [], projs = [], gems = [], parts = [], blades = [], obstacles = [], fadeObjs = [], shocks = [], pickups = [], boyBlades = [], sonicRings = [], enemyOrbs = [], waves = [], resources = [], foods = [];
+  const enemies = [], projs = [], gems = [], parts = [], blades = [], obstacles = [], fadeObjs = [], shocks = [], pickups = [], boyBlades = [], sonicRings = [], enemyOrbs = [], waves = [], resources = [], foods = [], equipmentPicks = [];
   const waterPools = [];   // 第二关可涉水水塘：{ x, z, r }，供家禽就近下水、玩家入水减速判定
   const craftStation = { x: 0, z: 0, active: false };  // 第二关合成台位置与可见性
   // 外围高山峰（高斯隆起，纯视觉背景山）：每局 buildLevel2Deco 内随机生成位置/高度/半径
   let PEAKS = [];
   // 第二关地形高度：中央活动平原平整（贴地基准 0），向外缓坡丘陵抬升，外围叠高斯高山峰；水域压平
-  function terrainH(x, z) {
+  function terrainHLegacy(x, z) {
     const r = Math.hypot(x, z);
     if (r > 56) return -2;
     for (const p of waterPools) { const dx = x - p.x, dz = z - p.z; if (dx * dx + dz * dz < p.r * p.r) return -0.05; }
@@ -864,6 +870,15 @@
       h += p.h * Math.exp(-d2);
     }
     return Math.max(0, h);
+  }
+  // 第二关地形高度（v1.36）：委托给地图模块 window.MAP2（盆地≈0 + 外围山环）；
+  // 模块未加载时退回旧实现兜底；第一关恒为 0
+  function terrainH(x, z) {
+    if (level === 2) {
+      if (window.MAP2 && window.MAP2.ready) return window.MAP2.heightAt(x, z);
+      return terrainHLegacy(x, z);
+    }
+    return 0;
   }
   let boyUltG = null;
   let SNACKS = [], shockCursor = 0;
@@ -1090,7 +1105,9 @@
     // ---- 背景音乐：循环 BGM + 一次性 stinger（独立 GainNode，复用同一 AudioContext）----
     const BGM_FILES = { menu: 'models/bgm_menu.mp3?v=6', day: 'models/bgm_day.mp3?v=6', rain: 'models/bgm_rain.mp3?v=6', boss: 'models/bgm_boss.mp3?v=6' };
     const STINGER_FILES = { levelup: 'models/stinger_levelup.mp3?v=6', win: 'models/stinger_win.mp3?v=6', lose: 'models/stinger_lose.mp3?v=6' };
-    const bgmBufs = {}, stingerBufs = {}, bgmLoading = {}, stingerLoading = {};
+    // 精英怪专属短音效（AI 生成，贴合各自模型特征）：鹿角法杖施法 / 珊瑚落地水波
+    const SFX_FILES = { deerCast: 'models/sfx_deer_cast.wav?v=1', coralWave: 'models/sfx_coral_wave.wav?v=1' };
+    const bgmBufs = {}, stingerBufs = {}, sfxBufs = {}, bgmLoading = {}, stingerLoading = {}, sfxLoading = {};
     const stingerFired = [];
     let curBgm = null;
     const BGM_BASE = 0.42;
@@ -1109,6 +1126,27 @@
         const c = ac(); if (!c) { stingerLoading[name] = false; return; }
         return c.decodeAudioData(ab).then(buf => { stingerBufs[name] = buf; stingerLoading[name] = false; });
       }).catch(() => { stingerLoading[name] = false; });
+    }
+    function ensureSfxBuf(name) {
+      if (sfxBufs[name] || sfxLoading[name]) return;
+      sfxLoading[name] = true;
+      fetch(SFX_FILES[name]).then(r => r.arrayBuffer()).then(ab => {
+        const c = ac(); if (!c) { sfxLoading[name] = false; return; }
+        return c.decodeAudioData(ab).then(buf => { sfxBufs[name] = buf; sfxLoading[name] = false; });
+      }).catch(() => { sfxLoading[name] = false; });
+    }
+    function playSfx(name) {
+      if (muted) return;
+      const c = ac(); if (!c) return;
+      if (!sfxBufs[name]) { ensureSfxBuf(name); return; }
+      try {
+        const src = c.createBufferSource(); src.buffer = sfxBufs[name];
+        const g = c.createGain();
+        g.gain.setValueAtTime(0.0001, c.currentTime);
+        g.gain.linearRampToValueAtTime(0.5, c.currentTime + 0.04);
+        g.gain.exponentialRampToValueAtTime(0.0001, c.currentTime + sfxBufs[name].duration);
+        src.connect(g); g.connect(c.destination); src.start();
+      } catch (e) {}
     }
     function fadeOutCurrent(fade) {
       if (!curBgm) return;
@@ -1178,6 +1216,8 @@
       hurt() { tone(170, 60, 0.22, 'sawtooth', 0.085, 0); },
       level() { [523, 659, 784, 1046].forEach((f, i) => tone(f, f, 0.15, 'triangle', 0.06, i * 0.07)); },
       elite() { tone(120, 52, 0.6, 'sawtooth', 0.09, 0); tone(240, 110, 0.5, 'square', 0.035, 0.05); },
+      deerCast() { playSfx('deerCast'); },
+      coralWave() { playSfx('coralWave'); },
       die() { [420, 320, 240, 160].forEach((f, i) => tone(f, f * 0.9, 0.22, 'triangle', 0.07, i * 0.11)); },
       win() { [523, 659, 784, 1046, 1318].forEach((f, i) => tone(f, f, 0.22, 'triangle', 0.07, i * 0.12)); },
       jump() { tone(300, 560, 0.13, 'sine', 0.05, 0); },
@@ -1318,6 +1358,49 @@
     for (const m of MODELS) {
       if (m.id !== modelId) decodeModel(m.id);
     }
+  }
+
+  // ---- 第二关精英怪 GLB（腾讯混元图生低模 + PBR 贴图，压缩标准同主角 girl_web/boy_web）----
+  // 独立文件 models_elite3d.js 按需懒加载：第一关首屏完全不下载；进入第二关/预览精英怪时才拉取；失败回退程序化低模
+  let eliteAssetsPromise = null;
+  let eliteLoader = null;
+  const eliteHolders = {};
+  const elitePending = {};
+  function ensureEliteAssets() {
+    if (window.__ELITE_MODEL_ASSETS__) return Promise.resolve();
+    if (!eliteAssetsPromise) {
+      eliteAssetsPromise = loadScript('./models_elite3d.js?v=3', 12000)
+        .then(() => {})
+        .catch(() => {});
+    }
+    return eliteAssetsPromise;
+  }
+  async function decodeEliteModel(kind) {
+    if (eliteHolders[kind]) return eliteHolders[kind];
+    if (elitePending[kind]) return elitePending[kind];
+    await ensureEliteAssets();
+    const assets = window.__ELITE_MODEL_ASSETS__ || {};
+    const b64 = assets[kind];
+    if (!b64) return null;
+    try { await loadGLTF(); } catch (e) { return null; }
+    if (!eliteLoader) eliteLoader = new THREE.GLTFLoader();
+    elitePending[kind] = (async () => {
+      try {
+        const bin = atob(b64);
+        const buf = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i++) buf[i] = bin.charCodeAt(i);
+        const gltf = await new Promise((resolve, reject) => eliteLoader.parse(buf.buffer, '', resolve, reject));
+        prepareEliteModel(kind, gltf.scene);
+      } catch (e) { console.warn('Elite 3D model parse failed: ' + kind, e); }
+      return eliteHolders[kind] || null;
+    })();
+    return elitePending[kind];
+  }
+  function loadEliteModels() {
+    ensureEliteAssets().then(() => {
+      decodeEliteModel('elite_deer');
+      decodeEliteModel('elite_coral');
+    }).catch(() => {});
   }
 
   // ---- Boss 专用外部 GLB（奶蛙, CC BY-NC 4.0, modified）：懒加载，失败回退程序化低模 ----
@@ -1905,6 +1988,18 @@
       g.add(core, gl); g.visible = false; scene.add(g);
       foods.push({ active: false, mesh: g, core, glow: gl, x: 0, z: 0, vx: 0, vz: 0, vt: 0, phase: Math.random() * 6.28, life: FOOD_LIFE });
     }
+    // 装备掉落物池：精英怪击杀直接掉落可拾取装备（宝石状核心 + 辉光 + 地面光环），拾取即生效
+    const EQUIP_MAX = 6;
+    for (let i = 0; i < EQUIP_MAX; i++) {
+      const g = new THREE.Group();
+      const core = new THREE.Mesh(GEO.ball, lam(0xffd98a));
+      core.scale.set(0.18, 0.22, 0.18);
+      const gl = glowSprite(0xffd98a, 1.2, 0.55);
+      const ring = new THREE.Mesh(GEO.pickRing, bas(0xffd98a, { transparent: true, opacity: 0.5, blending: THREE.AdditiveBlending, depthWrite: false }));
+      ring.position.y = -0.42;
+      g.add(core, gl, ring); g.visible = false; scene.add(g);
+      equipmentPicks.push({ active: false, mesh: g, core, glow: gl, ring, recipeId: null, x: 0, z: 0, vx: 0, vz: 0, vt: 0, pulled: false, phase: Math.random() * 6.28 });
+    }
     // 环绕光刃
     for (let i = 0; i < MAX_BLADES; i++) {
       const g = new THREE.Group();
@@ -2330,6 +2425,17 @@
   function buildLevel2Deco() {
     if (!level2Group) return;
     level2Group.clear();
+    rndSeed = (Date.now() ^ Math.floor(Math.random() * 0x7fffffff)) >>> 0;
+    // v1.36 第二关地图 v2：地形 / 水面 / 植被 / 营地全部交给 window.MAP2（见 map2.js）；
+    // 下面的旧版摆件代码保留作 map2.js 未加载时的兜底
+    if (window.MAP2 && window.MAP2.build && THREE) {
+      MAP2.build({
+        THREE: THREE, group: level2Group, rnd: rnd, waterPools: waterPools,
+        getEnv: function () { return { grd: PAL.grd, wat: PAL.wat, rain: weather.rain }; }
+      });
+      craftStation.x = 0; craftStation.z = -8; craftStation.active = true;
+      return;
+    }
     const R2 = 56;   // 地面略大于活动半径（arenaR=50），边缘不会踩空露出圆板侧面
 
     // 每局重新播种随机种子：死亡 / 重开后地形、水域、山峰、散布全部重新随机
@@ -2952,10 +3058,22 @@
     boy: {
       leg: { pivot: [0.12, 0.20, 0.05], y0: 0.25, y1: 0.13, xLimit: 0.32 },
       arm: { pivot: [0.36, 0.70, 0.03], x0: 0.35, x1: 0.46, top0: 0.80, top1: 0.66, yBot: 0.44, zMin: -0.20, zFade: 0.16, cMinZ: 0.0, zSpan: 0.32 }
+    },
+    // 第二关精英怪 GLB（图生低模）：身体中心相对包围盒中心略有偏移（ox/oz），已按各自几何测算
+    elite_deer: {
+      ox: 0.055, oz: 0.0,
+      leg: { pivot: [0.155, 0.42, 0.05], y0: 0.42, y1: 0.30, xLimit: 0.24 },
+      arm: { pivot: [0.30, 0.80, 0.02], x0: 0.28, x1: 0.40, top0: 0.98, top1: 0.86, yBot: 0.50, zMin: -0.06, zFade: 0.12, cMinZ: 0.02, zSpan: 0.40 }
+    },
+    elite_coral: {
+      ox: 0.0, oz: 0.0,
+      leg: { pivot: [0.14, 0.36, 0.05], y0: 0.36, y1: 0.26, xLimit: 0.22 },
+      arm: { pivot: [0.30, 0.78, 0.03], x0: 0.28, x1: 0.40, top0: 1.02, top1: 0.90, yBot: 0.46, zMin: -0.06, zFade: 0.12, cMinZ: 0.02, zSpan: 0.34 }
     }
   };
   function buildSkin(id, geo) {
     const cfg = SKIN_RIG[id] || SKIN_RIG.girl;
+    const ox = cfg.ox || 0, oz = cfg.oz || 0;   // 身体中心相对 holder 原点的偏移
     const pa = geo.attributes.position.array, na = geo.attributes.normal.array;
     const n = geo.attributes.position.count;
     const restP = new Float32Array(pa), restN = new Float32Array(na);
@@ -2976,7 +3094,7 @@
     const sumZ = new Float32Array(n), sMinZ = new Float32Array(n), sMaxZ = new Float32Array(n), sCnt = new Float32Array(n);
     for (let i = 0; i < n; i++) { sMinZ[i] = 1e9; sMaxZ[i] = -1e9; }
     for (let i = 0; i < n; i++) {
-      const r = find(i), z = restP[i * 3 + 2];
+      const r = find(i), z = restP[i * 3 + 2] - oz;
       sumZ[r] += z; sCnt[r] += 1;
       if (z < sMinZ[r]) sMinZ[r] = z;
       if (z > sMaxZ[r]) sMaxZ[r] = z;
@@ -2988,7 +3106,7 @@
     }
     const idx = [], wts = [];
     for (let i = 0; i < n; i++) {
-      const x = restP[i * 3], y = restP[i * 3 + 1], z = restP[i * 3 + 2];
+      const x = restP[i * 3] - ox, y = restP[i * 3 + 1], z = restP[i * 3 + 2] - oz;
       const ax = Math.abs(x);
       let wL = smooth01((cfg.leg.y0 - y) / (cfg.leg.y0 - cfg.leg.y1));
       wL *= smooth01((cfg.leg.xLimit - ax) / 0.07);
@@ -3004,10 +3122,10 @@
       idx.push(i); wts.push(wLL, wLR, wAL, wAR);
     }
     const bones = [
-      { pivot: [-cfg.leg.pivot[0], cfg.leg.pivot[1], cfg.leg.pivot[2]] },  // 0 左腿
-      { pivot: [ cfg.leg.pivot[0], cfg.leg.pivot[1], cfg.leg.pivot[2]] },  // 1 右腿
-      { pivot: [-cfg.arm.pivot[0], cfg.arm.pivot[1], cfg.arm.pivot[2]] },  // 2 左臂
-      { pivot: [ cfg.arm.pivot[0], cfg.arm.pivot[1], cfg.arm.pivot[2]] }   // 3 右臂
+      { pivot: [ox - cfg.leg.pivot[0], cfg.leg.pivot[1], oz + cfg.leg.pivot[2]] },  // 0 左腿
+      { pivot: [ox + cfg.leg.pivot[0], cfg.leg.pivot[1], oz + cfg.leg.pivot[2]] },  // 1 右腿
+      { pivot: [ox - cfg.arm.pivot[0], cfg.arm.pivot[1], oz + cfg.arm.pivot[2]] },  // 2 左臂
+      { pivot: [ox + cfg.arm.pivot[0], cfg.arm.pivot[1], oz + cfg.arm.pivot[2]] }   // 3 右臂
     ];
     return {
       geo: geo, pos: geo.attributes.position, nor: geo.attributes.normal,
@@ -3064,6 +3182,36 @@
     sk.pos.needsUpdate = true;
     sk.nor.needsUpdate = true;
   }
+  // 精英怪 GLB 软体蒙皮姿势（与主角 applyGlbPlayerAnim 同一套 _SK_RX/_SK_RZ 约定）：
+  //   st = e.ai：chase/其它 → 交替迈步摆臂；鹿角 aim → 举法杖；hopWarn → 屈腿半蹲；hop → 腾空收腿张臂；dash → 前腿迈出
+  function poseEliteSkin(e, st) {
+    const sk = e.group.userData.skin;
+    if (!sk) return false;
+    const isDeer = e.kind === 'elite_deer';
+    const ss = Math.sin(e.phase);
+    if (st === 'hopWarn') {
+      _SK_RX[0] = -0.50; _SK_RX[1] = -0.50; _SK_RX[2] = -0.25; _SK_RX[3] = -0.25;
+      _SK_RZ[2] = -0.32; _SK_RZ[3] = 0.32;
+    } else if (st === 'hop') {
+      const t = Math.max(0.001, Math.min(1, e.hopY / 1.05 || 0.8));
+      _SK_RX[0] = -0.78 * t; _SK_RX[1] = 0.42 * t; _SK_RX[2] = _SK_RX[3] = -0.55 * t;
+      _SK_RZ[2] = -0.40 * t; _SK_RZ[3] = 0.40 * t;
+    } else if (st === 'dash') {
+      _SK_RX[0] = 0.60; _SK_RX[1] = -0.48; _SK_RX[2] = isDeer ? -0.18 : -0.55; _SK_RX[3] = -0.45;
+      _SK_RZ[2] = isDeer ? -0.05 : -0.10; _SK_RZ[3] = 0.10;
+    } else if (st === 'aim') {
+      _SK_RX[0] = -0.10; _SK_RX[1] = 0.10; _SK_RX[2] = isDeer ? -1.05 : -0.90; _SK_RX[3] = isDeer ? -0.20 : -0.90;
+      _SK_RZ[2] = -0.22; _SK_RZ[3] = 0.22;
+    } else {
+      _SK_RX[0] = -ss * 0.52; _SK_RX[1] = ss * 0.52;
+      // 鹿角怪法杖在负 x 侧（骨 2）：持杖手只微摆，避免杖与人分离；另一臂正常反相摆动
+      _SK_RX[2] = isDeer ? ss * 0.08 : ss * 0.42; _SK_RX[3] = -ss * 0.42;
+      _SK_RZ[2] = isDeer ? -0.04 : (-0.07 - 0.05 * Math.abs(ss));
+      _SK_RZ[3] = 0.07 + 0.05 * Math.abs(ss);
+    }
+    poseSkin(sk, _SK_RX, _SK_RZ);
+    return true;
+  }
 
   function preparePlayerModel(id, sc) {
     const meshes = [];
@@ -3099,6 +3247,83 @@
     holder.rotation.y = 0;
     holder.userData.size = { w: size.x * k, h: size.y * k, d: size.z * k };
     modelHolders[id] = holder;
+  }
+
+  // 精英怪 GLB 归一化：与主角同一套标准（统一身高 2.02、脚底 y=0、水平居中、高度烘焙进 holder，供各实例克隆几何）
+  //   软体蒙皮（buildSkin）在 attachEliteFigureGlb 里按实例建立，姿势由 poseEliteSkin/poseSkin 每帧驱动
+  function prepareEliteModel(kind, sc) {
+    const meshes = [];
+    sc.traverse((o) => {
+      if (!o.isMesh) return;
+      o.material = Array.isArray(o.material) ? o.material.map(convertGLBMaterial) : convertGLBMaterial(o.material);
+      meshes.push(o);
+    });
+    sc.updateMatrixWorld(true);
+    const box = new THREE.Box3().setFromObject(sc);
+    const size = box.getSize(new THREE.Vector3());
+    if (!(size.y > 0) || !meshes.length) return;
+    const k = 2.02 / size.y;
+    const cx = (box.min.x + box.max.x) / 2, cz = (box.min.z + box.max.z) / 2;
+    const bake = new THREE.Matrix4().makeScale(k, k, k)
+      .multiply(new THREE.Matrix4().makeTranslation(-cx, -box.min.y, -cz));
+    const holder = new THREE.Group();
+    for (let i = 0; i < meshes.length; i++) {
+      const src = meshes[i];
+      const geo = src.geometry.clone();
+      geo.applyMatrix4(new THREE.Matrix4().multiplyMatrices(bake, src.matrixWorld));
+      deinterleaveGeo(geo);   // 混元 GLB 是交错顶点缓冲（stride 32），软体蒙皮需要连续数组
+      geo.boundingBox = new THREE.Box3().setFromBufferAttribute(geo.attributes.position);
+      geo.boundingBox.expandByScalar(0.35);   // 蒙皮会带顶点出界，留余量避免被视锥裁剪
+      geo.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 1.0, 0), 2.1);
+      const m = new THREE.Mesh(geo, src.material);
+      m.castShadow = true; m.receiveShadow = false;
+      holder.add(m);
+    }
+    holder.rotation.y = 0;
+    holder.userData.size = { w: size.x * k, h: size.y * k, d: size.z * k };
+    eliteHolders[kind] = holder;
+  }
+  // 把交错顶点缓冲拆成每个属性各自连续的 Float32Array（buildSkin/poseSkin 直接按 .array 逐顶点读写）
+  function deinterleaveGeo(geo) {
+    for (const name of ['position', 'normal', 'uv']) {
+      const a = geo.attributes[name];
+      if (!a) continue;
+      const it = a.itemSize;
+      if (!a.isInterleavedBufferAttribute) continue;   // 非交错（与主角 GLB 一致）无需处理
+      const arr = new Float32Array(a.count * it);
+      const src = a.data.array, st = a.data.stride, off = a.offset || 0;
+      for (let i = 0; i < a.count; i++) {
+        for (let t = 0; t < it; t++) arr[i * it + t] = src[i * st + off + t];
+      }
+      geo.setAttribute(name, new THREE.BufferAttribute(arr, it));
+    }
+  }
+  // 精英怪 GLB 替换：解码完成后清掉程序化低模，换成图生 3D 模型；失败保持程序化兜底
+  async function attachEliteFigureGlb(group, fig, kind) {
+    if (!group || !fig) return;
+    const tpl = await decodeEliteModel(kind);
+    if (!tpl || !fig.parent || group.userData.glbElite) return;   // 怪物已移除或已替换则跳过
+    group.userData.glbElite = true;
+    while (fig.children.length) fig.remove(fig.children[0]);
+    // 每个实例各自克隆几何体并建立专属软体蒙皮：同屏若同时出现两只同种精英，共享几何会互相覆盖姿势
+    const inst = new THREE.Group();
+    let skin = null;
+    for (let i = 0; i < tpl.children.length; i++) {
+      const src = tpl.children[i];
+      if (!src.isMesh) continue;
+      const geo = src.geometry.clone();
+      geo.boundingBox = src.geometry.boundingBox ? src.geometry.boundingBox.clone() : new THREE.Box3().setFromBufferAttribute(geo.attributes.position);
+      geo.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 1.0, 0), 2.1);
+      const m = new THREE.Mesh(geo, src.material);
+      m.castShadow = true; m.receiveShadow = false;
+      inst.add(m);
+      if (!skin) skin = buildSkin(kind, geo);
+    }
+    fig.add(inst);
+    group.userData.skin = skin;
+    // GLB 无分件四肢枢轴：停用程序化枢轴摆动，四肢动作改由顶点蒙皮（同主角）驱动
+    fig.userData.legL = fig.userData.legR = fig.userData.armL = fig.userData.armR = null;
+    group.userData.legL = group.userData.legR = group.userData.armL = group.userData.armR = null;
   }
 
   function modelInfo(id) {
@@ -3246,6 +3471,27 @@
       }
     };
     return E;
+  }
+
+  // 精英专用怒眼：眼白 + 偏下虹膜 + 瞳孔 + 高光 + 粗上眼线 + 独立怒眉（对照三视图，扁横椭圆眼型）
+  function eliteEyes(g, o) {
+    for (const sx of [-1, 1]) {
+      const grp = new THREE.Group();
+      const rimM = new THREE.Mesh(GEO.eyeRim, o.rim); rimM.scale.set(1.18, 0.82, 0.42); grp.add(rimM);
+      const scl  = new THREE.Mesh(GEO.eyeRim, MAT.white); scl.position.z = 0.028; scl.scale.set(0.80, 0.66, 0.36); grp.add(scl);
+      const ir   = new THREE.Mesh(GEO.eyeIris, o.iris); ir.position.set(0, -0.02, 0.052); ir.scale.set(0.98, 1.0, 0.4); grp.add(ir);
+      const pu   = new THREE.Mesh(GEO.eyePupil, MAT.pupil); pu.position.set(0, -0.02, 0.074); pu.scale.set(0.62, 0.76, 0.42); grp.add(pu);
+      const hl   = new THREE.Mesh(GEO.eyeHl, MAT.white); hl.position.set(-0.04, 0.05, 0.1); hl.scale.setScalar(1.05); grp.add(hl);
+      // 粗黑上眼线，横贯眼顶，怒眼微微下压
+      const lash = box(grp, o.rim, sx * 0.006, 0.135, 0.045, 0.27, 0.036, 0.05);
+      lash.rotation.z = sx * 0.07;
+      grp.position.set(sx * o.x, o.y, o.z);
+      grp.rotation.y = sx * o.rotY;
+      g.add(grp);
+      // 独立怒眉：内端低、外端略高，贴近眼顶向鼻梁下压
+      const browM = box(g, o.brow, sx * (o.x - 0.01), o.y + 0.155, o.z + 0.012, 0.17, 0.036, 0.03);
+      browM.rotation.z = sx * (o.browSlant == null ? -0.3 : o.browSlant);
+    }
   }
 
   function enemyEyes(g, rimMat, irisMat, x, y, z, rotY, eyeScale) {
@@ -3429,130 +3675,250 @@
   // 粉发鹿角精英（程序化低模，对照三视图，主角式人形拼装）：粉发双辫 + 白鹿耳鹿角 + 白披肩兽皮裙 + 蓝手环绿松石 + 藤木法杖
   function makeDeerFigure(g) {
     const A = getEnemyAssets();
-    const skin    = lam(0xffd3bd);
+    const C4 = A.geo.cone4, C5 = A.geo.cone5;
+    const skin    = lam(0xffd3bd), skinD = lam(0xf1bfa0);
     const hair    = lam(0xffa6c2), hairD = lam(0xf589ac);
     const horn    = lam(0xf6f1e8), earIn = lam(0xffd9e2);
     const leather = lam(0x7a4a2c), leatherD = lam(0x5a3620);
-    const cape    = lam(0xf3eee4);
+    const cape    = lam(0xf3eee4), capeD = lam(0xd6cdb9);
     const band    = lam(0x2fa6c8);
     const gem     = lam(0x4fe0d4, { emissive: 0x1a7a72 });
     const wood    = lam(0x6b4a2e), crystal = lam(0x6ff0ea, { emissive: 0x2a8a86 });
-    const foot    = lam(0x6a4430);
+    const foot    = lam(0x6a4430), lace = lam(0xc0392b);
+    const blush = bas(0xff9f92, { transparent: true, opacity: 0.72, depthWrite: false });
+    const mouth   = bas(0xc06a5a);
 
-    // ----- 双腿 + 棕靴 -----
-    for (const sx of [-1, 1]) {
-      tube(g, skin, sx * 0.14, 0.24, 0, 0.095, 0.08, 0.28, 8);
-      orb(g, foot, sx * 0.14, 0.07, 0.05, 0.13, 0.09, 0.20);
+    // ----- 双腿 + 高筒皮靴（髋部枢轴，供行走/冲刺/跳跃肢体摆动）-----
+    const legL = new THREE.Group(), legR = new THREE.Group();
+    for (const [grp, sx] of [[legL, -1], [legR, 1]]) {
+      grp.position.set(sx * 0.14, 0.40, 0);
+      g.add(grp);
+      tube(grp, skin, 0, -0.125, 0, 0.095, 0.08, 0.26, 8);
+      tube(grp, foot, 0, -0.26, 0, 0.115, 0.105, 0.18, 8);   // 靴筒
+      orb(grp, foot, 0, -0.33, 0.05, 0.13, 0.10, 0.21);      // 靴头
+      tube(grp, cape, 0, -0.17, 0, 0.125, 0.115, 0.07, 8);   // 白翻边
+      const tie1 = box(grp, lace, 0, -0.24, 0.13, 0.12, 0.022, 0.03); tie1.rotation.x = -0.5;
+      const tie2 = box(grp, lace, 0, -0.30, 0.13, 0.12, 0.022, 0.03); tie2.rotation.x = 0.5;
     }
-    // ----- 白短裤 + 棕色兽皮裙 -----
+    g.userData.legL = legL; g.userData.legR = legR;
+    // ----- 白短裤 + 棕色兽皮裙（分层）-----
     const hips = tube(g, cape, 0, 0.50, 0, 0.25, 0.27, 0.20, 10); hips.scale.z = 0.76;
-    const skirt = tube(g, leatherD, 0, 0.55, 0, 0.27, 0.30, 0.20, 10); skirt.scale.z = 0.78;
+    const skirt = tube(g, leatherD, 0, 0.56, 0, 0.27, 0.30, 0.20, 10); skirt.scale.z = 0.78;
     for (const sx of [-1, 0, 1]) {
-      spike(g, leather, A.geo.cone4, [sx * 0.18, 0.46, 0.16], [sx * 0.1, -1, 0.3], 0.10, 0.22, 0.04);
+      spike(g, leather, C4, [sx * 0.18, 0.46, 0.16], [sx * 0.1, -1, 0.3], 0.10, 0.24, 0.04);
     }
-    // ----- 上身：棕色皮革胸衣 + 白披肩 -----
-    const top = tube(g, leather, 0, 0.78, 0, 0.20, 0.21, 0.26, 10); top.scale.z = 0.74;
+    const belt = tube(g, leather, 0, 0.63, 0, 0.262, 0.262, 0.04, 10); belt.scale.z = 0.76;
+    // ----- 上身：棕色皮革胸衣 -----
+    const top = tube(g, leather, 0, 0.80, 0, 0.20, 0.21, 0.26, 10); top.scale.z = 0.74;
+    const topHem = tube(g, leatherD, 0, 0.67, 0, 0.215, 0.215, 0.04, 10); topHem.scale.z = 0.76;
+    // 白披肩羽毛片（双肩 + 后背垂片）
     for (const sx of [-1, 1]) {
-      spike(g, cape, A.geo.cone4, [sx * 0.20, 0.82, -0.20], [sx * 0.18, -1, -0.55], 0.15, 0.46, 0.05);
+      spike(g, cape, C4, [sx * 0.20, 0.86, -0.16], [sx * 0.16, -1, -0.55], 0.16, 0.46, 0.05);
+      spike(g, capeD, C4, [sx * 0.12, 0.82, -0.24], [sx * 0.05, -1, -0.6], 0.13, 0.34, 0.04);
     }
+    // 胸前斜皮带 + 圆扣
+    const strapB = box(g, leatherD, 0.0, 0.82, 0.20, 0.07, 0.30, 0.03);
+    strapB.rotation.z = -0.5; strapB.rotation.y = 0.15;
+    orb(g, lam(0xc9b07a), 0.02, 0.82, 0.23, 0.05, 0.05, 0.04);
+    // 披肩彩珠串（青 / 白 / 红）
+    const beadCols = [0x4fe0d4, 0xf3eee4, 0xe85a4a, 0x4fe0d4, 0xf3eee4];
+    beadCols.forEach((c, i) => { orb(g, lam(c), -0.16 + i * 0.08, 0.86, 0.20, 0.028, 0.028, 0.028); });
+    // 胸口绿松石吊坠 + 红绳
+    tube(g, lace, 0, 0.90, 0.18, 0.014, 0.014, 0.12, 6);
+    orb(g, gem, 0, 0.86, 0.22, 0.07, 0.09, 0.05);
     // ----- 脖子 -----
-    tube(g, skin, 0, 0.97, 0, 0.085, 0.09, 0.12, 8);
+    tube(g, skinD, 0, 0.96, 0, 0.085, 0.09, 0.12, 8);
     // ----- 头 -----
-    orb(g, skin, 0, 1.26, 0.03, 0.40, 0.38, 0.37);
-    // 脸（蓝灰眼）
-    enemyEyes(g, lam(0x5a2a30), lam(0x8f8fd8), 0.17, 1.24, 0.36);
+    orb(g, skin, 0, 1.30, 0.03, 0.40, 0.38, 0.37);
+    // 五官：怒眼 + 眼下斜红杠 + 鼻 + 紧张嘴
+    eliteEyes(g, { rim: lam(0x3a2628), iris: lam(0x8fa6d8), brow: lam(0x4a2a2e), x: 0.17, y: 1.27, z: 0.36, rotY: 0.27 });
+    for (const sx of [-1, 1]) {
+      for (let k = 0; k < 2; k++) {
+        const mark = box(g, blush, sx * 0.28, 1.165 - k * 0.035, 0.335, 0.09, 0.018, 0.02);
+        mark.rotation.z = sx * 0.3;
+      }
+    }
+    orb(g, skinD, 0, 1.21, 0.43, 0.024, 0.022, 0.02);
+    // 额心白色小波浪纹
+    const w1 = box(g, horn, -0.03, 1.43, 0.39, 0.07, 0.018, 0.02); w1.rotation.z = 0.35;
+    const w2 = box(g, horn, 0.03, 1.43, 0.39, 0.07, 0.018, 0.02); w2.rotation.z = -0.35;
+    // 紧张微张嘴：下弯小弧 + 中央深色开口
+    const mouthGeo = new THREE.TorusGeometry(0.05, 0.015, 6, 12, Math.PI);
+    const mouthM = new THREE.Mesh(mouthGeo, mouth); mouthM.position.set(0, 1.15, 0.416); g.add(mouthM);
+    orb(g, mouth, 0, 1.155, 0.425, 0.03, 0.022, 0.02);
     // 白鹿耳（外耳 + 内耳）
     for (const sx of [-1, 1]) {
-      spike(g, horn, A.geo.cone4, [sx * 0.30, 1.26, 0.0], [sx * 0.7, 0.5, 0], 0.11, 0.32, 0.05);
-      spike(g, earIn, A.geo.cone4, [sx * 0.31, 1.25, 0.05], [sx * 0.7, 0.5, 0.1], 0.055, 0.18, 0.04);
+      spike(g, horn, C4, [sx * 0.30, 1.28, 0.0], [sx * 0.72, 0.45, 0], 0.11, 0.34, 0.05);
+      spike(g, earIn, C4, [sx * 0.31, 1.26, 0.05], [sx * 0.72, 0.45, 0.1], 0.055, 0.19, 0.04);
     }
-    // 鹿角：主角 + 两个小杈
+    // 分叉鹿角：主枝 + 上下两杈（根部在发包顶缘之外，整体高出头顶）
     for (const sx of [-1, 1]) {
-      spike(g, horn, A.geo.cone4, [sx * 0.18, 1.38, 0.0], [sx * 0.45, 1, 0], 0.07, 0.32, 0.04);
-      spike(g, horn, A.geo.cone4, [sx * 0.15, 1.43, 0.02], [sx * 0.15, 1, 0], 0.05, 0.18, 0.03);
-      spike(g, horn, A.geo.cone4, [sx * 0.22, 1.47, -0.02], [sx * 0.6, 0.6, -0.1], 0.045, 0.16, 0.03);
+      const antler = tube(g, horn, sx * 0.28, 1.64, -0.02, 0.036, 0.026, 0.48, 6);
+      antler.rotation.z = -sx * 0.42;
+      spike(g, horn, C5, [sx * 0.30, 1.80, -0.02], [sx * 0.1, 1, 0], 0.05, 0.24, 0.03);
+      spike(g, horn, C5, [sx * 0.36, 1.70, -0.02], [sx * 0.66, 0.5, -0.1], 0.045, 0.20, 0.03);
+      spike(g, horn, C5, [sx * 0.22, 1.66, -0.02], [sx * -0.2, 0.9, 0.05], 0.04, 0.18, 0.03);
     }
-    // 粉发：头顶发包 + 后披发 + 刘海
-    orb(g, hair, 0, 1.30, -0.06, 0.42, 0.38, 0.36);
-    orb(g, hair, 0, 1.04, -0.24, 0.30, 0.30, 0.20);
-    for (const sx of [-1, 0, 1]) {
-      spike(g, hair, A.geo.cone4, [sx * 0.15, 1.30, 0.26], [sx * 0.15, -0.5, 0.7], 0.10, 0.24, 0.04);
-    }
-    // 双麻花辫（三段球 + 发梢，垂在身体两侧外）
+    // 粉发：发包 + 后披发片 + 刘海束 + 鬓发
+    orb(g, hair, 0, 1.34, -0.05, 0.42, 0.39, 0.37);
+    const backLocks = [
+      [-0.30, 1.24, -0.27, -0.35, -1, -0.22], [-0.12, 1.22, -0.34, -0.12, -1, -0.2],
+      [0.06, 1.22, -0.35, 0.08, -1, -0.22], [0.24, 1.24, -0.30, 0.30, -1, -0.2],
+      [-0.42, 1.30, -0.05, -0.25, -1, 0.02], [0.42, 1.30, -0.05, 0.25, -1, 0.02]
+    ];
+    for (const L of backLocks) spike(g, hair, C5, [L[0], L[1], L[2]], [L[3], L[4], L[5]], 0.12, 0.34, 0.09);
     for (const sx of [-1, 1]) {
-      orb(g, hair,  sx * 0.32, 1.02, 0.05, 0.11, 0.14, 0.11);
-      orb(g, hairD, sx * 0.34, 0.82, 0.06, 0.10, 0.13, 0.10);
-      orb(g, hair,  sx * 0.35, 0.62, 0.07, 0.09, 0.12, 0.09);
-      spike(g, hairD, A.geo.cone4, [sx * 0.35, 0.52, 0.07], [sx * 0.1, -1, 0.1], 0.07, 0.16, 0.03);
+      spike(g, hair, C5, [sx * 0.395, 1.38, 0.13], [sx * 0.14, -1, 0.14], 0.11, 0.44, 0.1);
+      spike(g, hairD, C5, [sx * 0.40, 1.42, 0.02], [sx * 0.3, -1, -0.02], 0.09, 0.36, 0.08);
     }
-    // 胸口绿松石吊坠
-    orb(g, gem, 0, 0.88, 0.22, 0.07, 0.09, 0.05);
-    // ----- 手臂（裸臂 + 腕部蓝手环）-----
+    const bangs = [
+      [-0.045, 1.60, 0.30, -0.38, -1, 0.34], [0.085, 1.60, 0.30, 0.46, -1, 0.32],
+      [-0.255, 1.57, 0.235, -0.42, -1, 0.28], [0.27, 1.57, 0.235, 0.4, -1, 0.28],
+      [0.02, 1.59, 0.345, 0.06, -1, 0.3, 0.085, 0.22]
+    ];
+    for (const B of bangs) spike(g, hair, C5, [B[0], B[1], B[2]], [B[3], B[4], B[5]], B[6] || 0.14, B[7] || 0.32, 0.06);
+    // 头顶蓬松发束（让轮廓不那么圆）
+    spike(g, hairD, C5, [-0.12, 1.72, 0.05], [-0.45, 1, 0.2], 0.12, 0.3, 0.1);
+    spike(g, hairD, C5, [0.12, 1.72, 0.04], [0.4, 1, 0.16], 0.12, 0.3, 0.1);
+    // 双麻花辫（三段 + 发梢，垂身体两侧外）
     for (const sx of [-1, 1]) {
-      tube(g, skin, sx * 0.26, 0.78, 0, 0.085, 0.075, 0.26, 8);
-      orb(g, skin, sx * 0.28, 0.62, 0.02, 0.09, 0.09, 0.09);
-      orb(g, band, sx * 0.27, 0.70, 0.02, 0.105, 0.05, 0.105);
+      orb(g, hair,  sx * 0.33, 1.04, 0.05, 0.11, 0.14, 0.11);
+      orb(g, hairD, sx * 0.35, 0.84, 0.06, 0.10, 0.13, 0.10);
+      orb(g, hair,  sx * 0.36, 0.64, 0.07, 0.09, 0.12, 0.09);
+      spike(g, hairD, C5, [sx * 0.36, 0.54, 0.07], [sx * 0.1, -1, 0.1], 0.07, 0.18, 0.03);
     }
-    // 藤木法杖（右手）：木杖 + 顶端青水晶 + 杖尾
-    tube(g, wood, -0.34, 0.66, 0.10, 0.032, 0.032, 1.25, 6);
-    orb(g, crystal, -0.34, 1.36, 0.10, 0.09, 0.13, 0.09);
-    orb(g, wood, -0.34, 0.06, 0.10, 0.05, 0.08, 0.05);
+    // ----- 手臂（肩球 + 上臂 + 护腕段 + 手 + 蓝手环；肩部枢轴，供摆动）-----
+    const armL = new THREE.Group(), armR = new THREE.Group();
+    for (const [grp, sx] of [[armL, -1], [armR, 1]]) {
+      grp.position.set(sx * 0.27, 0.88, 0);
+      g.add(grp);
+      orb(grp, skin, 0, 0.0, 0, 0.10, 0.10, 0.10);                 // 肩球
+      tube(grp, skin, 0, -0.10, 0, 0.088, 0.078, 0.20, 8);         // 上臂
+      tube(grp, leatherD, 0, -0.24, 0, 0.088, 0.08, 0.10, 8);      // 皮护腕段
+      orb(grp, skin, 0, -0.32, 0.02, 0.088, 0.10, 0.09);           // 手
+      orb(grp, band, 0, -0.20, 0.02, 0.105, 0.05, 0.105);          // 蓝手环
+    }
+    g.userData.armL = armL; g.userData.armR = armR;
+    // 藤木法杖（左手持握，随左臂摆动）：木杖 + 顶端青水晶 + 杖尾 + 侧生青晶叶
+    tube(armL, wood, -0.08, -0.20, 0.10, 0.032, 0.032, 1.25, 6);
+    orb(armL, crystal, -0.08, 0.50, 0.10, 0.09, 0.13, 0.09);
+    orb(armL, wood, -0.08, -0.80, 0.10, 0.05, 0.08, 0.05);
+    spike(armL, crystal, C5, [-0.08, 0.30, 0.10], [-0.5, 0.1, 0.1], 0.05, 0.16, 0.02);
+    spike(armL, crystal, C5, [-0.08, 0.20, 0.10], [0.5, 0.1, 0.1], 0.05, 0.16, 0.02);
   }
 
   // 蓝发珊瑚精英（程序化低模，对照三视图，主角式人形拼装）：浅蓝长卷发 + 呆毛 + 红珊瑚白贝壳发饰 + 蓝白荷叶边裙 + 紫珊瑚 + 赤脚
   function makeCoralFigure(g) {
     const A = getEnemyAssets();
-    const skin   = lam(0xffd3bd);
+    const C4 = A.geo.cone4, C5 = A.geo.cone5;
+    const skin   = lam(0xffd3bd), skinD = lam(0xf1bfa0);
     const hair   = lam(0xaedcf2), hairD = lam(0x8ecbe8);
     const coral  = lam(0xe85a4a), shell = lam(0xf3f0ea);
     const dress  = lam(0x8fc2ee), dressL = lam(0xdceef8), white = lam(0xf6fbff);
     const purple = lam(0x9a6ac8);
+    const blush = bas(0xff9f92, { transparent: true, opacity: 0.72, depthWrite: false });
+    const mouth  = bas(0xc06a5a), btn = lam(0xffffff);
 
-    // ----- 赤脚 -----
-    for (const sx of [-1, 1]) {
-      tube(g, skin, sx * 0.14, 0.22, 0, 0.09, 0.075, 0.26, 8);
-      orb(g, skin, sx * 0.14, 0.06, 0.05, 0.12, 0.08, 0.18);
+    // ----- 赤脚（髋部枢轴，供行走/跳跃肢体摆动）-----
+    const legLc = new THREE.Group(), legRc = new THREE.Group();
+    for (const [grp, sx] of [[legLc, -1], [legRc, 1]]) {
+      grp.position.set(sx * 0.14, 0.38, 0);
+      g.add(grp);
+      tube(grp, skin, 0, -0.125, 0, 0.09, 0.078, 0.26, 8);
+      orb(grp, skin, 0, -0.30, 0.05, 0.12, 0.09, 0.19);
+      for (let t = -1; t <= 1; t++) {
+        orb(grp, skinD, t * 0.055, -0.33, 0.17, 0.032, 0.03, 0.032);
+      }
     }
-    // ----- 蓝白荷叶边裙：三层 tube 叠 + 白裙边 -----
+    g.userData.legL = legLc; g.userData.legR = legRc;
+    // ----- 蓝白荷叶边裙：三层 tube 叠 + 白裙边 + 白纽扣 -----
     const sk1 = tube(g, dressL, 0, 0.72, 0, 0.21, 0.22, 0.18, 10); sk1.scale.z = 0.76;
     const sk2 = tube(g, dress,  0, 0.56, 0, 0.27, 0.28, 0.18, 10); sk2.scale.z = 0.78;
     const sk3 = tube(g, dressL, 0, 0.42, 0, 0.31, 0.31, 0.16, 10); sk3.scale.z = 0.8;
     const hem = tube(g, white,  0, 0.32, 0, 0.30, 0.30, 0.08, 10); hem.scale.z = 0.8;
-    // 裙摆紫色珊瑚小杈
-    for (const sx of [-1, 1]) {
-      spike(g, purple, A.geo.cone4, [sx * 0.20, 0.36, 0.26], [sx * 0.3, -0.5, 0.4], 0.06, 0.22, 0.03);
-      spike(g, purple, A.geo.cone4, [sx * 0.26, 0.34, 0.22], [sx * 0.1, -0.8, 0.3], 0.05, 0.16, 0.03);
+    for (const [yy, zz] of [[0.72, 0.19], [0.56, 0.25], [0.42, 0.29]]) {
+      for (const sx of [-1, 1]) orb(g, btn, sx * 0.12, yy, zz, 0.028, 0.028, 0.028);
     }
-    // ----- 上身吊带裙 -----
+    // 裙摆紫色珊瑚小杈（前两侧，分叉）
+    for (const sx of [-1, 1]) {
+      spike(g, purple, C4, [sx * 0.20, 0.36, 0.26], [sx * 0.3, -0.5, 0.4], 0.06, 0.22, 0.03);
+      spike(g, purple, C4, [sx * 0.26, 0.34, 0.22], [sx * 0.1, -0.8, 0.3], 0.05, 0.16, 0.03);
+      spike(g, purple, C4, [sx * 0.16, 0.38, 0.26], [sx * -0.2, -0.6, 0.4], 0.045, 0.14, 0.03);
+    }
+    // ----- 上身吊带裙 + 颈圈 -----
     const top = tube(g, dress, 0, 0.84, 0, 0.20, 0.21, 0.18, 10); top.scale.z = 0.74;
+    tube(g, dressL, 0, 0.93, 0, 0.205, 0.205, 0.04, 10);
+    for (const sx of [-1, 1]) tube(g, white, sx * 0.16, 0.92, 0.16, 0.022, 0.022, 0.16, 6);
     // ----- 脖子 + 头 -----
-    tube(g, skin, 0, 0.97, 0, 0.085, 0.09, 0.12, 8);
-    orb(g, skin, 0, 1.26, 0.03, 0.40, 0.38, 0.37);
-    // 脸（灰眼）
-    enemyEyes(g, lam(0x4a4a52), lam(0x9a9aa2), 0.17, 1.24, 0.36);
-    // 头顶呆毛
-    spike(g, hairD, A.geo.cone4, [0, 1.40, -0.02], [0.2, 1, -0.2], 0.05, 0.26, 0.03);
-    // 长发：后披大包（压暗避免发白）+ 两侧垂发
-    orb(g, hairD, 0, 1.02, -0.28, 0.32, 0.32, 0.18);
+    tube(g, skinD, 0, 0.96, 0, 0.085, 0.09, 0.12, 8);
+    orb(g, skin, 0, 1.30, 0.03, 0.40, 0.38, 0.37);
+    // 五官：怒眼 + 点状雀斑腮红 + 鼻 + 不高兴嘴
+    eliteEyes(g, { rim: lam(0x34343c), iris: lam(0xb0b6c2), brow: lam(0x3a3a44), x: 0.17, y: 1.27, z: 0.36, rotY: 0.27 });
     for (const sx of [-1, 1]) {
-      orb(g, hair,  sx * 0.30, 1.00, 0.0, 0.12, 0.26, 0.12);
-      orb(g, hairD, sx * 0.32, 0.70, 0.02, 0.11, 0.20, 0.11);
+      for (const [dx, dy] of [[0, 0], [0.03, -0.02], [-0.03, -0.025]]) {
+        const dot = new THREE.Mesh(GEO.cheek, blush);
+        dot.position.set(sx * (0.27 + dx), 1.18 + dy, 0.32); dot.scale.setScalar(0.55); g.add(dot);
+      }
     }
+    orb(g, skinD, 0, 1.21, 0.43, 0.024, 0.022, 0.02);
+    const mouthGeo = new THREE.TorusGeometry(0.05, 0.015, 6, 12, Math.PI);
+    const mouthM = new THREE.Mesh(mouthGeo, mouth); mouthM.position.set(0, 1.15, 0.416); g.add(mouthM);
+    // 头顶呆毛：两段上翘内卷成 C 勾（枢轴组）
+    const ahG = new THREE.Group(); ahG.position.set(0, 1.56, -0.02); g.add(ahG);
+    tube(ahG, hairD, 0, 0.10, 0, 0.028, 0.02, 0.22, 6).rotation.z = 0.25;
+    tube(ahG, hairD, 0.06, 0.24, 0, 0.024, 0.018, 0.14, 6).rotation.z = -0.7;
+    orb(g, hairD, 0.03, 1.82, -0.02, 0.034, 0.038, 0.034);
+    // 长发：后披大包 + 多层长卷后发束（垂到小腿，发梢外勾）+ 两侧长卷发
+    orb(g, hair, 0, 1.22, -0.24, 0.35, 0.36, 0.22);
+    const backLocks = [
+      [-0.16, 1.24, -0.30, -0.12, -1, -0.12], [0.0, 1.22, -0.34, 0, -1, -0.14], [0.16, 1.24, -0.30, 0.12, -1, -0.12],
+      [-0.30, 1.18, -0.24, -0.28, -1, -0.04], [0.30, 1.18, -0.24, 0.28, -1, -0.04]
+    ];
+    for (const L of backLocks) spike(g, hair, C5, [L[0], L[1], L[2]], [L[3], L[4], L[5]], 0.13, 0.62, 0.1);
+    for (const sx of [-1, 1]) {
+      spike(g, hairD, C5, [sx * 0.28, 0.42, -0.26], [sx * 0.35, 0.45, -0.1], 0.09, 0.20, 0.04);
+    }
+    for (const sx of [-1, 1]) {
+      orb(g, hair,  sx * 0.32, 1.06, 0.0, 0.13, 0.24, 0.13);
+      orb(g, hairD, sx * 0.34, 0.80, 0.02, 0.12, 0.22, 0.12);
+      orb(g, hair,  sx * 0.35, 0.55, 0.03, 0.10, 0.18, 0.10);
+      spike(g, hairD, C5, [sx * 0.35, 0.40, 0.03], [sx * 0.2, -1, 0.1], 0.08, 0.22, 0.04);
+      spike(g, hair, C5, [sx * 0.40, 1.36, 0.10], [sx * 0.2, -0.8, 0.16], 0.11, 0.34, 0.09);
+    }
+    // 刘海束
+    const bangs = [
+      [-0.045, 1.60, 0.30, -0.38, -1, 0.34], [0.085, 1.60, 0.30, 0.46, -1, 0.32],
+      [-0.255, 1.57, 0.235, -0.42, -1, 0.28], [0.27, 1.57, 0.235, 0.4, -1, 0.28],
+      [0.02, 1.59, 0.345, 0.06, -1, 0.3, 0.085, 0.22]
+    ];
+    for (const B of bangs) spike(g, hair, C5, [B[0], B[1], B[2]], [B[3], B[4], B[5]], B[6] || 0.14, B[7] || 0.32, 0.06);
+    // 头顶蓬松发束
+    spike(g, hairD, C5, [-0.12, 1.72, 0.05], [-0.45, 1, 0.2], 0.12, 0.3, 0.1);
+    spike(g, hairD, C5, [0.12, 1.72, 0.04], [0.4, 1, 0.16], 0.12, 0.3, 0.1);
     // 发饰：红珊瑚小杈 + 白贝壳（左右）
     for (const sx of [-1, 1]) {
-      spike(g, coral, A.geo.cone4, [sx * 0.24, 1.30, 0.12], [sx * 0.3, 0.8, 0.2], 0.05, 0.20, 0.03);
-      spike(g, coral, A.geo.cone4, [sx * 0.20, 1.32, 0.10], [sx * 0.1, 1, 0.2], 0.04, 0.14, 0.03);
+      spike(g, coral, C4, [sx * 0.24, 1.32, 0.12], [sx * 0.3, 0.8, 0.2], 0.05, 0.20, 0.03);
+      spike(g, coral, C4, [sx * 0.20, 1.34, 0.10], [sx * 0.1, 1, 0.2], 0.04, 0.14, 0.03);
       orb(g, shell, sx * 0.30, 1.26, 0.10, 0.09, 0.06, 0.07);
+      orb(g, shell, sx * 0.25, 1.22, 0.12, 0.07, 0.05, 0.06);
     }
     // 后身紫色蝴蝶结飘带
+    orb(g, purple, 0, 0.56, -0.30, 0.08, 0.07, 0.06);
     for (const sx of [-1, 1]) {
-      spike(g, purple, A.geo.cone4, [sx * 0.12, 0.55, -0.30], [sx * 0.4, -0.4, -0.6], 0.09, 0.34, 0.04);
+      spike(g, purple, C4, [sx * 0.10, 0.56, -0.30], [sx * 0.4, -0.4, -0.6], 0.09, 0.34, 0.04);
     }
-    // ----- 手臂 -----
-    for (const sx of [-1, 1]) {
-      tube(g, skin, sx * 0.26, 0.80, 0, 0.085, 0.075, 0.26, 8);
-      orb(g, skin, sx * 0.28, 0.64, 0.02, 0.09, 0.09, 0.09);
+    // ----- 手臂（肩球 + 上臂 + 袖下段 + 袖口 + 手；肩部枢轴，供摆动）-----
+    const armLc = new THREE.Group(), armRc = new THREE.Group();
+    for (const [grp, sx] of [[armLc, -1], [armRc, 1]]) {
+      grp.position.set(sx * 0.27, 0.88, 0);
+      g.add(grp);
+      orb(grp, dress, 0, 0.0, 0, 0.10, 0.10, 0.10);                 // 肩球（袖）
+      tube(grp, skin, 0, -0.10, 0, 0.088, 0.078, 0.20, 8);           // 上臂
+      tube(grp, dressL, 0, -0.24, 0, 0.09, 0.082, 0.12, 8);         // 袖下段
+      tube(grp, white, 0, -0.30, 0, 0.095, 0.09, 0.03, 8);          // 袖口
+      orb(grp, skin, 0, -0.34, 0.02, 0.088, 0.10, 0.09);            // 手
     }
+    g.userData.armL = armLc; g.userData.armR = armRc;
   }
 
     function buildEnemyMesh(kind, variant) {
@@ -3566,13 +3932,18 @@
       makeBunnyFigure(fig, variant, pm);
     }
     else if (look.fig === 'boss') { makeBossFigure(fig); attachBossFigureGlb(g, fig); }
-    else if (look.fig === 'deer') makeDeerFigure(fig);
-    else if (look.fig === 'coral') makeCoralFigure(fig);
+    else if (look.fig === 'deer') { makeDeerFigure(fig); attachEliteFigureGlb(g, fig, 'elite_deer'); }
+    else if (look.fig === 'coral') { makeCoralFigure(fig); attachEliteFigureGlb(g, fig, 'elite_coral'); }
     else if (look.fig === 'fowl') makeFowlFigure(fig, look.fowl);
     else makeFoxFigure(fig, kind === 'elite');
     fig.scale.setScalar(look.scale);
     g.add(fig);
     g.userData.belly = fig.userData.belly || null;
+    // 把内层人形枢轴四肢搬到外层 group，供行走/冲刺/跳跃肢体动画读取
+    g.userData.legL = fig.userData.legL || null;
+    g.userData.legR = fig.userData.legR || null;
+    g.userData.armL = fig.userData.armL || null;
+    g.userData.armR = fig.userData.armR || null;
     if (kind === 'elite' || kind === 'elite_deer' || kind === 'elite_coral') {
       const aura = glowSprite(0xff6fb5, 2.3, 0.34);
       aura.position.y = 0.84;
@@ -4352,6 +4723,12 @@
       const a = Math.random() * 6.28;
       const rr = 6 + Math.random() * Math.max(4, R - 6);
       r.x = Math.sin(a) * rr; r.z = Math.cos(a) * rr;
+      if (window.MAP2 && MAP2.isBlocked) {
+        for (let tr = 0; tr < 10 && MAP2.isBlocked(r.x, r.z); tr++) {
+          const ta2 = Math.random() * 6.28, trr = 6 + Math.random() * Math.max(4, R - 6);
+          r.x = Math.sin(ta2) * trr; r.z = Math.cos(ta2) * trr;
+        }
+      }
       r.active = true;
       r.mesh.visible = true;
       r.mesh.position.set(r.x, r.baseY, r.z);
@@ -4397,6 +4774,64 @@
     f.active = false; f.mesh.visible = false;
     P.hunger = Math.min(HUNGER_MAX, P.hunger + MEAT_FOOD);
     spawnBurst(f.x, 0.6, f.z, '#ff9a8a', 8, 2.4, 0.3, 0.42);
+  }
+
+  // 击杀掉落装备：从尚未拥有的合成配方里随机掉一件；全部已拥有则返回 false（调用方回退掉宝石）
+  function dropEquipment(x, z) {
+    const avail = CRAFT_RECIPES.filter(r => !P.equipped[r.id]);
+    if (!avail.length) return false;
+    const r = avail[Math.floor(Math.random() * avail.length)];
+    const slot = equipmentPicks.find(q => !q.active);
+    if (!slot) return false;
+    const col = EQUIP_TAG_COLOR[r.tag] || 0xffd98a;
+    slot.active = true; slot.recipeId = r.id; slot.pulled = false;
+    slot.x = x; slot.z = z;
+    const a = Math.random() * Math.PI * 2, sp = 1.2 + Math.random() * 1.6;
+    slot.vx = Math.cos(a) * sp; slot.vz = Math.sin(a) * sp; slot.vt = 0.32;
+    slot.phase = Math.random() * 6.28;
+    slot.core.material.color.setHex(col);
+    slot.glow.material.color.setHex(col);
+    slot.ring.material.color.setHex(col);
+    slot.mesh.position.set(x, 0.55, z);
+    slot.mesh.visible = true;
+    return true;
+  }
+
+  function collectEquipment(q) {
+    q.active = false; q.mesh.visible = false;
+    const r = CRAFT_RECIPES.find(x => x.id === q.recipeId);
+    if (r && !P.equipped[r.id]) {
+      P.equipped[r.id] = true;
+      r.apply();
+      toast(`获得装备 · ${r.name}`, true);
+      spawnBurst(q.x, 0.7, q.z, '#ffe08a', 10, 3.0, 0.35, 0.5);
+      SFX.select();
+    }
+    q.recipeId = null;
+  }
+
+  function updateEquipmentPicks(dt) {
+    const pr = S.pickup;
+    for (const q of equipmentPicks) {
+      if (!q.active) continue;
+      q.phase += dt;
+      if (q.vt > 0) {
+        q.vt -= dt;
+        q.x += q.vx * dt; q.z += q.vz * dt;
+        q.vx *= Math.max(0, 1 - 4 * dt); q.vz *= Math.max(0, 1 - 4 * dt);
+      }
+      let dx = P.x - q.x, dz = P.z - q.z, d = Math.hypot(dx, dz) || 0.001;
+      if (q.vt <= 0 && (d < pr || q.pulled)) {
+        q.pulled = true;
+        const step = Math.min(d, 6.5 * dt);
+        q.x += dx / d * step; q.z += dz / d * step;
+      }
+      q.mesh.position.set(q.x, 0.55 + Math.sin(q.phase * 3) * 0.09, q.z);
+      q.core.rotation.y += dt * 3.4;
+      q.glow.material.opacity = 0.62 + Math.sin(q.phase * 4) * 0.08;
+      dx = P.x - q.x; dz = P.z - q.z; d = Math.hypot(dx, dz);
+      if (d < 0.62) collectEquipment(q);
+    }
   }
 
   function updateFoods(dt) {
@@ -4463,11 +4898,14 @@
       heal(12);
       spawnBurst(e.x, 1.3, e.z, '#ff86c0', 16, 5.5, 0.62, 0.95);
       spawnBurst(e.x, 1.3, e.z, '#ffe08a', 10, 4.2, 0.62, 0.75);
-      for (let i = 0; i < 8; i++) {
-        const a = i / 8 * Math.PI * 2;
-        dropGem(e.x + Math.sin(a) * 0.9, e.z + Math.cos(a) * 0.9, 2, false);
+      if (!dropEquipment(e.x, e.z)) {
+        // 装备已全部拥有：回退掉中宝石作为经验
+        for (let i = 0; i < 5; i++) {
+          const a = i / 5 * Math.PI * 2;
+          dropGem(e.x + Math.sin(a) * 0.9, e.z + Math.cos(a) * 0.9, 2, false);
+        }
       }
-      toast('击败精英怪！回复 12 生命');
+      toast('击败精英怪！掉落一件装备 · 回复 12 生命');
       SFX.elite();
     } else if (e.boss) {
       camShake = Math.max(camShake, 0.8);
@@ -4780,9 +5218,9 @@
     for (let i = 0; i < waves.length; i++) {
       const w = waves[i];
       if (!w.active) continue;
-      w.r += 5.0 * dt;
-      const remain = 1 - w.r / 4.0;
-      if (w.r >= 4.0 || remain <= 0) { w.active = false; w.mesh.visible = false; continue; }
+      w.r += 5.6 * dt;
+      const remain = 1 - w.r / 4.6;
+      if (w.r >= 4.6 || remain <= 0) { w.active = false; w.mesh.visible = false; continue; }
       w.mesh.position.set(w.x, 0.05, w.z);
       w.mesh.scale.setScalar(Math.max(0.01, w.r));
       w.inner.material.opacity = 0.5 * remain; w.outer.material.opacity = 0.9 * remain;
@@ -4801,6 +5239,7 @@
     if (fireflies) fireflies.rotation.y = worldTime * 0.02;
     if (skyMat) skyMat.uniforms.time.value = worldTime;
     if (waterTex) { waterTex.offset.x = worldTime * 0.0045; waterTex.offset.y = worldTime * 0.0022; }
+    if (window.MAP2 && MAP2.update) MAP2.update(dt, worldTime);
     if (runes) runes.rotation.y = worldTime * 0.07;
     if (motes) { motes.rotation.y = -worldTime * 0.03; motes.position.y = Math.sin(worldTime * 0.45) * 0.14; }
   }
@@ -5100,6 +5539,9 @@
     updateFoods(dt);
     if (state !== 'playing') return;
 
+    updateEquipmentPicks(dt);
+    if (state !== 'playing') return;
+
     updateHunger(dt);
     if (state !== 'playing') return;
 
@@ -5246,8 +5688,9 @@
       } else if (e.ai === 'aim') {
         if (e.aiT <= 0) {
           setAlert(e, false);
-          fireEnemyOrb(e, { homing: true, spd: 3.2, dmg: e.dmg, color: 0xff9cc4, life: 4.2, r: 0.55 });
-          e.shootCd = 2.6 + Math.random() * 1.2;
+          fireEnemyOrb(e, { homing: true, homingTurn: 2.7, spd: 3.9, dmg: e.dmg, color: 0xff9cc4, life: 5.0, r: 0.55 });
+          SFX.deerCast();
+          e.shootCd = 1.9 + Math.random() * 0.9;
           if (Math.random() < 0.5) { e.ai = 'dash'; e.aiT = 0.45; e.dashX = nx; e.dashZ = nz; setAlert(e, true); }
           else e.ai = 'chase';
         }
@@ -5255,13 +5698,14 @@
         if (e.aiT <= 0) { setAlert(e, false); e.ai = 'hop'; e.aiT = 0.5; e.vy = 6.5; e.hopY = 0; }
       } else if (e.ai === 'hop') {
         if (e.aiT <= 0) {
-          fireWave(e.x, e.z, e.dmg + 4);
+          fireWave(e.x, e.z, e.dmg + 8);
+          SFX.coralWave();
           spawnBurst(e.x, 0.5, e.z, '#5fc6ff', 12, 4, 0.4, 0.6);
-          e.shootCd = 2.8 + Math.random() * 1.2;
+          e.shootCd = 2.0 + Math.random() * 1.0;
           e.ai = 'chase';
         }
       } else if (e.ai === 'dash') {
-        e.x += e.dashX * 8.5 * dt; e.z += e.dashZ * 8.5 * dt;
+        e.x += e.dashX * 9.2 * dt; e.z += e.dashZ * 9.2 * dt;
         pushOut(e, e.r * 0.55);
         if (e.aiT <= 0) { setAlert(e, false); e.ai = 'chase'; }
       }
@@ -5373,7 +5817,7 @@
       o.vx = Math.sin(ang) * sp; o.vz = Math.cos(ang) * sp;
       o.life = opts.life || 3.5; o.hit = false;
       o.homing = !!opts.homing; o.spd = sp; o.dmg = opts.dmg || e.dmg; o.r = opts.r || BOSS_ORB_R;
-      o.homingTurn = opts.homing ? 2.2 : 0;
+      o.homingTurn = opts.homing ? (opts.homingTurn || 2.2) : 0;
       o.glow.material.color.set(opts.color || 0xff2a2a);
       o.mesh.visible = true;
       o.mesh.position.set(e.x, BOSS_ORB_Y, e.z);
@@ -5514,8 +5958,41 @@
         }
         const hover = e.kind === 'dart' ? 1.15 + Math.sin(e.phase * 0.8) * 0.15 : b * 0.16 * e.baseScale;
         e.group.position.set(e.x, gy + hover + lift, e.z);
-        e.group.rotation.set(0, face, Math.sin(e.phase) * 0.07);
+        const dashing = e.ai === 'dash';
+        const hopWarn = e.ai === 'hopWarn';
+        const hopping = e.ai === 'hop';
+        const pitch = dashing ? 0.28 : (hopWarn ? 0.12 : 0);
+        e.group.rotation.set(pitch, face, Math.sin(e.phase) * 0.07);
         e.group.scale.setScalar(S0);
+        // 精英怪四肢肢体动画：行走摆腿摆臂 / 冲刺前倾 / 蓄力下蹲 / 腾空收腿（普通怪无枢轴节点，自动跳过）
+        {
+          const u = e.group.userData;
+          if (u.legL) {
+            const swing = Math.sin(e.phase);
+            let legA = swing * 0.55, legB = -swing * 0.55;
+            let armA = -swing * 0.45, armB = swing * 0.45;
+            if (hopWarn) { legA = legB = -0.5; armA = armB = 0.5; }
+            else if (hopping) { legA = legB = 0.45; armA = armB = -0.6; }
+            else if (dashing) { legA = 0.55; legB = -0.35; armA = -0.55; armB = 0.35; }
+            u.legL.rotation.x = legA; u.legR.rotation.x = legB;
+            u.armL.rotation.x = armA; u.armR.rotation.x = armB;
+          }
+          if (u.glbElite) {
+            // GLB 精英怪：与主角同配置——顶点软体蒙皮（双腿交替迈步、双臂反相摆动）+ 整体挤压/拉伸
+            //   行走：ss 交替迈步；鹿角施法(aim)：举杖手抬起；珊瑚蓄力(hopWarn)：屈腿半蹲；腾空(hop)：收腿张臂；冲刺(dash)：前腿迈出
+            const sk = u.skin;
+            const st = window.__SKTEST__ || e.ai;   // __SKTEST__ 为预览调试用（?skintest=xxx），正常为 null
+            if (sk) poseEliteSkin(e, st);
+            // 整体挤压/拉伸（有蒙皮时幅度收小，主体动作交给蒙皮）
+            const amp = sk ? 0.55 : 1;
+            let sx = 1, sy = 1 + b * 0.035 * amp;
+            if (hopWarn) { const w = 0.5 + 0.5 * Math.sin(worldTime * 26); sy = 1 - (0.16 + w * 0.03) * amp; sx = 1 + (0.12 + w * 0.02) * amp; }
+            else if (hopping) { const kk = Math.max(0, Math.min(1, e.hopY / 1.1)); sy = 1 + 0.15 * kk * amp; sx = 1 - 0.07 * kk * amp; }
+            else if (dashing) { sy = 1 - 0.07 * amp; sx = 1 + 0.08 * amp; }
+            else if (e.ai === 'aim') { const w = 0.5 + 0.5 * Math.sin(worldTime * 30); sy = 1 - (0.09 + w * 0.02) * amp; sx = 1 + (0.10 + w * 0.02) * amp; }
+            e.group.scale.set(S0 * sx, S0 * sy, S0 * sx);
+          }
+        }
         if (e.aura) { const k = 0.9 + Math.sin(worldTime * 4) * 0.12; e.aura.scale.set(2.3 * k, 2.3 * k, 1); }
         if (e.bar) {
           e.bar.visible = true;
@@ -5536,8 +6013,8 @@
   function applyBodyScale() {
     if (level !== 2) return;
     const over = Math.max(0, bodyScale - BODY_START);
-    S.maxHp = Math.round(BASE_S.maxHp * (1 + over / 0.1 * BODY_HP_PER_01));
-    S.dmg = Math.round(BASE_S.dmg * (1 + over / 0.1 * BODY_DMG_PER_01) * 100) / 100;
+    S.maxHp = Math.round(BASE_S.maxHp * (1 + over / 0.1 * BODY_HP_PER_01)) + equipHpBonus;
+    S.dmg = Math.round(BASE_S.dmg * (1 + over / 0.1 * BODY_DMG_PER_01) * equipDmgMul * 100) / 100;
     if (P.hp > S.maxHp) P.hp = S.maxHp;
   }
 
@@ -5548,15 +6025,17 @@
       P.xp -= P.xpNext;
       P.level++;
       P.xpNext = 5 + (P.level - 1) * 4;
-      P.pendingLv++;
+      if (level !== 2) P.pendingLv++;   // 第二关取消天赋选择：等级不进入待选队列
       leveled = true;
     }
     if (leveled) {
       if (level === 2) {
+        // 第二关：经验只负责角色变大 + 基础数值增长，不再弹出升级天赋卡（分裂弹/攻击频率那套已移除）
         bodyScale = Math.min(BODY_MAX, BODY_START + (P.level - 1) * BODY_PER_LV);
         applyBodyScale();
+      } else if (state === 'playing') {
+        openLevelUp();
       }
-      if (state === 'playing') openLevelUp();
     }
   }
 
@@ -6049,6 +6528,7 @@
     camShake = 0; vignette = 0; aimX = 0; aimZ = 0;
     S = Object.assign({}, BASE_S);
     taken = {};
+    equipHpBonus = 0; equipDmgMul = 1;
     P.x = 0; P.z = 0; P.yaw = 0.5; P.hp = S.maxHp; P.hurtCd = 0; P.fireT = 0.25;
     P.walkPhase = 0; P.moveBlend = 0; P.kick = 0; P.dustT = 0;
     P.xp = 0; P.level = 1; P.xpNext = 5; P.pendingLv = 0; P.bladePhase = 0; P.mats = 0;
@@ -6086,6 +6566,7 @@
     for (let i = 0; i < gems.length; i++) { gems[i].active = false; gems[i].mesh.visible = false; }
     for (let i = 0; i < resources.length; i++) { resources[i].active = false; resources[i].mesh.visible = false; }
     for (let i = 0; i < foods.length; i++) { foods[i].active = false; foods[i].mesh.visible = false; }
+    for (let i = 0; i < equipmentPicks.length; i++) { equipmentPicks[i].active = false; equipmentPicks[i].mesh.visible = false; equipmentPicks[i].recipeId = null; }
     for (let i = 0; i < parts.length; i++) { parts[i].life = 0; parts[i].mesh.visible = false; }
     for (let i = 0; i < blades.length; i++) blades[i].g.visible = false;
     gemCursor = 0; partCursor = 0;
@@ -6125,7 +6606,7 @@
     SFX.unlock();
     level = 2;
     bodyScale = BODY_START;
-    arenaR = 50;
+    arenaR = (window.MAP2 && MAP2.ARENA_R) || 50;
     if (decoGroup) decoGroup.visible = false;
     buildLevel2Deco();
     if (level2Group) level2Group.visible = true;
@@ -6134,6 +6615,7 @@
     resetRun();
     applyBodyScale();
     scatterResources();
+    loadEliteModels();   // 第二关精英怪 GLB 后台懒加载（首屏/第一关不下载）
     overlay.classList.add('hidden');
     releaseFocus();
     setState('playing');
@@ -6941,7 +7423,7 @@
     if (scene && scene.fog) {
       scene.fog.color.copy(PAL.fog).lerp(_wA.setHex(STORM.fog), rain * 0.75);
       if (flash > 0.002) { _wB.setHex(0x8fa8ff).multiplyScalar(flash * 0.18); scene.fog.color.add(_wB); }
-      const fogNearK = level === 2 ? 1.7 : 1, fogFarK = level === 2 ? 1.5 : 1;
+      const fogNearK = level === 2 ? 2.0 : 1, fogFarK = level === 2 ? 2.8 : 1;
       scene.fog.near = lerp(16, 23, dayl) * (1 - rain * 0.2) * fogNearK;
       scene.fog.far = lerp(40, 52, dayl) * (1 - rain * 0.3) * fogFarK;
     }
@@ -7191,6 +7673,70 @@
     // Boss 170 秒后才登场，进入游戏后后台懒加载其 GLB，不阻塞首屏
     loadBossGlbTemplate();
   }
+
+  // ===== 本地造型预览（URL 参数 ?preview=deer|coral&yaw=度数）：仅调试用，正常 URL 不触发 =====
+  (function setupPreview() {
+    const m = /[?&]preview=([a-z_]+)/.exec(location.search);
+    if (!m) return;
+    const which = m[1];
+    const ya = /[?&]yaw=([0-9]+)/.exec(location.search);
+    setTimeout(() => {
+      try {
+        const yaw = (ya ? Number(ya[1]) : 0) * Math.PI / 180;
+        if (which === 'girl' || which === 'boy') {
+          // 第一关主角预览：走真实在用的 GLB 模型（models3d.js），等模型库解码完成后切换，
+          // 不再清空 modelHolders 强制程序化兜底（那会回退成旧版低模）
+          overlay.classList.add('hidden');
+          setPlayerModel(which);
+          setState('menu');
+          window.__PREVIEW__ = { camYaw: yaw, dist: 3.1, camY: 1.7, lookY: 0.95, yaw: 0 };
+          (async () => {
+            try {
+              await loadPlayerModels();
+              setPlayerModel(which);
+              playerMesh.visible = true; playerMesh.position.set(0, 0, 0);
+            } catch (err) {
+              console.warn('preview glb load failed', err);
+            }
+          })();
+          return;
+        }
+        startLevel2();
+        if (playerMesh) playerMesh.visible = false;
+        const kind = which === 'coral' ? 'elite_coral' : 'elite_deer';
+        const e = spawnEnemy(kind, 2, { x: 0, z: 0 });
+        e.previewFreeze = true;
+        e.spawnT = 1;
+        // 软体蒙皮姿势调试（?skintest=walk|aim|hopWarn|hop|dash&skphase=1.15）：定格一个姿势方便截图调参
+        const skt = /[?&]skintest=([a-zA-Z]+)/.exec(location.search);
+        if (skt) {
+          window.__SKTEST__ = skt[1];
+          const sp = /[?&]skphase=([0-9.]+)/.exec(location.search);
+          e.phase = sp ? Number(sp[1]) : 1.15;
+          if (skt[1] === 'hop') e.hopY = 0.85;
+          // 预览时状态是 menu，怪物的逐帧动画不跑：等 GLB 软体蒙皮就绪后手动套一次定格姿势
+          const poseTimer = setInterval(() => {
+            if (e.group.userData.glbElite && e.group.userData.skin) {
+              poseEliteSkin(e, skt[1]);
+              clearInterval(poseTimer);
+              console.warn('[pv-skin] posed ' + kind + ' ' + skt[1] + ' phase=' + e.phase);
+            }
+          }, 250);
+        }
+        if (e.bar) e.bar.visible = false;
+        setState('menu');            // 暂停 AI 推进，怪物静止展示
+        overlay.classList.add('hidden');
+        // 相机可在 URL 上调：?dist=2.2&camY=1.0&lookY=0.6（仅预览调试）
+        const pvN = (k, d) => { const m = new RegExp('[?&]' + k + '=([0-9.]+)').exec(location.search); return m ? Number(m[1]) : d; };
+        window.__PREVIEW__ = { camYaw: yaw, dist: pvN('dist', 3.1), camY: pvN('camY', 1.7), lookY: pvN('lookY', 0.95), yaw: 0 };
+      } catch (err) {
+        const d = document.createElement('div');
+        d.style.cssText = 'position:fixed;top:10px;left:10px;color:#fff;z-index:99999;background:#900;font-size:14px;padding:8px;max-width:90%';
+        d.textContent = 'PREVIEW_ERR: ' + (err && err.message);
+        document.body.appendChild(d);
+      }
+    }, 600);
+  })();
   // ---- PWA 安装：捕获安卓 Chrome/Edge 安装提示，菜单展示"安装到桌面"按钮 ----
   let deferredInstallPrompt = null;
   let pwaInstallDone = false;
