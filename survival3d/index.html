@@ -1403,9 +1403,16 @@
   function ensureModelAssets() {
     if (window.__MODEL_ASSETS__) return Promise.resolve();
     if (!modelAssetsPromise) {
-      modelAssetsPromise = loadScript('./models3d.js?v=6', 15000)
-        .then(() => {})
-        .catch(() => { modelAssetsPromise = null; return Promise.reject(new Error('model assets load failed')); });
+      modelAssetsPromise = (async () => {
+        for (let i = 0; i < 3; i++) {
+          try {
+            await loadScript('./models3d.js?v=6', 35000);
+            if (window.__MODEL_ASSETS__) return;
+          } catch (e) { /* 重试 */ }
+          modelAssetsPromise = null;
+        }
+        throw new Error('model assets load failed after 3 retries');
+      })();
     }
     return modelAssetsPromise.catch(() => {});
     return modelAssetsPromise;
@@ -1461,9 +1468,19 @@
     const key = l1 ? 'l1' : 'l2';
     if (l1 ? window.__ELITE_L1_ASSETS__ : window.__ELITE_MODEL_ASSETS__) return Promise.resolve();
     if (!eliteAssetsPromise[key]) {
-      eliteAssetsPromise[key] = loadScript(l1 ? './models_elite_l1.js?v=1' : './models_elite3d.js?v=3', 20000)
-        .then(() => {})
-        .catch(() => { eliteAssetsPromise[key] = null; return Promise.reject(new Error('elite assets load failed')); });
+      const src = l1 ? './models_elite_l1.js?v=1' : './models_elite3d.js?v=3';
+      const win = l1 ? '__ELITE_L1_ASSETS__' : '__ELITE_MODEL_ASSETS__';
+      eliteAssetsPromise[key] = (async () => {
+        // 慢网络（GitHub Pages 冷下载实测 2.8~21.3s）下单次易超时：串行重试 3 次，每次 35s
+        for (let i = 0; i < 3; i++) {
+          try {
+            await loadScript(src, 35000);
+            if (window[win]) return;
+          } catch (e) { /* 超时/网络抖动，重试 */ }
+          eliteAssetsPromise[key] = null;   // 允许下一次（或并行调用方）重新发起
+        }
+        throw new Error('elite assets load failed after 3 retries');
+      })();
     }
     return eliteAssetsPromise[key].catch(() => {});
   }
