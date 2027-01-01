@@ -1,6 +1,11 @@
 /* ==========================================================================
- * 荒原幸存者 3D · 第二关地图 v3（程序化地形 + P0/P1 画面增强）
+ * 荒原幸存者 3D · 第二关地图 v4（程序化地形 + P0/P1 画面增强 + 雪山滑雪场）
  * --------------------------------------------------------------------------
+ * v4 新增（2027-01-01）：
+ *   - 雪山：盆地北侧雪原上叠加一座椭圆雪峰（中心 33,-50，高约 16.5，南坡为天然滑雪道），
+ *     直接并入 heightAt()，地形网格 / 着色 / 敌人贴地自动生效；北坡连入外围山环。
+ *   - 滑雪场装饰：山顶起点门（横幅「雪山滑雪道」）+ 沿途 4 组红蓝旗门 + 山脚入口门（「滑雪场」）。
+ *   - 对外新增 MAP2.mountH(x,z)（仅山体自身高度，雪痕/扬雪/滑雪判定用）与 MAP2.ski（雪道方位）。
  * v2 基础（保持不变）：
  *   - 可活动盆地半径 ARENA_R=80，盆地内地面≈0，既有 y 逻辑不用改。
  *   - 四大群系：北雪地 / 东岩地（石阵）/ 东南丛林 / 西南草原 / 中央营地。
@@ -34,7 +39,7 @@
 (function () {
   'use strict';
 
-  var VERSION = '3.1';
+  var VERSION = '4.0';
   var ARENA_R = 80;
   var HALF = 124;            // 地面半边长（方形 248×248）
   var SEG = 224;             // 地形分段：约 1.1 单位一格
@@ -87,7 +92,8 @@
     trail: C(0xb28f67), trailD: C(0x8f7252),
     sand: C(0x93886f), wet: C(0x66604f), bed: C(0x4d5e5c),
     mRockA: C(0x565078), mRockB: C(0x726b8e), mRockC: C(0x8a82a8),
-    mForest: C(0x2f5349), mSnow: C(0x93a0b6), mSnowBlue: C(0x7a86a2)
+    mForest: C(0x2f5349), mSnow: C(0x93a0b6), mSnowBlue: C(0x7a86a2),
+    snowHi: C(0xd0dcf0), snowHi2: C(0xbccbe6), snowPeak: C(0xecf2fb)   // v4 雪山：新雪亮面 / 峰顶积雪
   };
 
   /* ======================================================================
@@ -184,6 +190,38 @@
   var PEAKS = [];
   var READY = false;
 
+  /* ======================================================================
+   *  v4 雪山（滑雪场）：椭圆山体，叠加在北岭雪原上（盆地内）
+   *   中心 (33,-50)，rx 19.5 / rz 26 / 高 16.5，长轴朝南——南坡为可滑雪道。
+   *   mountainH 在椭圆边界处严格归零，不改变盆地其余地面与水系。
+   * ====================================================================== */
+  var MT = { x: 33, z: -50, rx: 19.5, rz: 26, h: 16.5, rot: -0.12 };
+  MT.c = Math.cos(MT.rot); MT.s = Math.sin(MT.rot);
+  function mountainH(x, z) {
+    var dx = x - MT.x, dz = z - MT.z;
+    if (dx < -27 || dx > 27 || dz < -31 || dz > 31) return 0;
+    var ux = (dx * MT.c - dz * MT.s) / MT.rx;
+    var uz = (dx * MT.s + dz * MT.c) / MT.rz;
+    var rr = ux * ux + uz * uz;
+    if (rr >= 1) return 0;
+    var rad = Math.sqrt(rr);
+    var t = 1 - rad;
+    var prof = t * t * (3 - 2 * t);                    // 平滑钟形：顶缓、腰陡、脚缓
+    var bump = (vnoise(x * 0.22 + 41.3, z * 0.22 - 13.7) - 0.5) * 1.15
+             + (vnoise(x * 0.55 - 7.1, z * 0.55 + 21.3) - 0.5) * 0.4;
+    return prof * (MT.h + bump * prof);
+  }
+
+  /* 雪道方位：dir = 山顶→正南的单位向量（沿椭圆局部 +z），perp = 右手侧向 */
+  var MT_DIR = { x: MT.s, z: MT.c, px: MT.c, pz: -MT.s };
+  // 滑雪道走廊：山顶 → 山脚（沿 MT_DIR 方向，横向半宽 4.2）；走廊内不摆树/雪堆/岩石/冰晶，保证滑行通畅
+  function inSkiCorridor(x, z) {
+    var dx = x - MT.x, dz = z - MT.z;
+    var al = dx * MT_DIR.x + dz * MT_DIR.z;
+    var ac = dx * MT_DIR.px + dz * MT_DIR.pz;
+    return al > -3.6 && al < MT.rz + 5.5 && Math.abs(ac) < 4.3;
+  }
+
   function genPeaks(rnd) {
     PEAKS = [];
     var n = 26;
@@ -210,6 +248,9 @@
     var flat = sstep(8, 20, r);
     // v3.1：盆地微起伏大幅收平（±0.1 以内）——原先 ±0.2 的起伏在斜射光下会让地面像"坑坑洼洼"的斑块
     var h = ((vnoise(x * 0.09 + 31.7, z * 0.09 - 12.3) - 0.5) * 0.16 + (vnoise(x * 0.31 - 7.1, z * 0.31 + 5.7) - 0.5) * 0.05) * flat;
+    // v4 雪山：先算山体高度；山体内无水系，直接走热路径返回（滑雪/雪痕每帧多次查询）
+    var mh = (r < 86) ? mountainH(x, z) : 0;
+    if (mh > 0.3) return h + mh;
     streamQuery(x, z);
     var cs = 1 - sstep(_sw * 0.5, _sw + 0.9, _sd);
     if (cs > 0) h = lerp(h, -0.56, cs);
@@ -244,7 +285,7 @@
       }
       if (r > 107) h -= sstep(107, HALF, r) * 15;
     }
-    return h;
+    return h + mh;
   }
 
   /* ======================================================================
@@ -339,6 +380,17 @@
         M1[0] *= jit0; M1[1] *= jit0; M1[2] *= jit0;
         mixTo(out, out, M1, mW);
       }
+    }
+
+    // v4 雪山：山体新雪更亮偏冷白；陡处/噪点处透出岩石纹，峰顶积雪最白
+    var smh = (r < 86) ? mountainH(x, z) : 0;
+    if (smh > 0.02) {
+      var mtW = sstep(0.2, 4.2, smh);
+      mixTo(TMP, COL.snowHi, COL.snowHi2, sstep(0.3, 0.75, n1 + (n3 - 0.5) * 0.5));
+      mixTo(out, out, TMP, mtW * 0.86);
+      var rkW = sstep(0.60, 0.86, n3) * sstep(0.6, 7.5, smh) * 0.4 + sstep(0.74, 0.95, n5) * 0.14;
+      mixTo(out, out, COL.rockB, clamp(rkW, 0, 0.48));
+      mixTo(out, out, COL.snowPeak, sstep(9.5, 15.5, smh) * 0.42);
     }
 
     // 顶点微抖动 + 高频噪点
@@ -1068,18 +1120,21 @@
     /* ---------- 雪山（北） ---------- */
     (function () {
       var pts = scatter(64, -90, 56, 27, 79, 1.6, 1.6);
-      for (var i = 0; i < pts.length; i++) addPine(pts[i][0], pts[i][1], rndR(0.85, 1.6), 'snow');
+      for (var i = 0; i < pts.length; i++) { if (inSkiCorridor(pts[i][0], pts[i][1])) continue; addPine(pts[i][0], pts[i][1], rndR(0.85, 1.6), 'snow'); }
       var pts2 = scatter(10, -90, 50, 34, 78, 1.8, 1.8);
-      for (var j = 0; j < pts2.length; j++) addPine(pts2[j][0], pts2[j][1], rndR(0.8, 1.25), 'dark');
+      for (var j = 0; j < pts2.length; j++) { if (inSkiCorridor(pts2[j][0], pts2[j][1])) continue; addPine(pts2[j][0], pts2[j][1], rndR(0.8, 1.25), 'dark'); }
       var mound = scatter(58, -90, 58, 26, 78, 1.4, 1.0, 3000);
       for (var m = 0; m < mound.length; m++) {
         var mx = mound[m][0], mz = mound[m][1];
+        if (inSkiCorridor(mx, mz)) continue;
         var sc = rndR(0.9, 1.9), sy = rndR(0.22, 0.42);
         push(m % 3 === 0 ? 'moundB' : 'moundW', mx, heightAt(mx, mz) + sy * 0.12, mz, sc, sy, sc * rndR(0.75, 1.1), RND() * 6.283);
       }
       var rocks = scatter(24, -90, 58, 26, 78, 1.3, 1.2, 2400);
       for (var rk = 0; rk < rocks.length; rk++) {
-        var rx = rocks[rk][0], rz = rocks[rk][1], rs = rndR(0.45, 1.15), rsy = rs * rndR(0.5, 0.85);
+        var rx = rocks[rk][0], rz = rocks[rk][1];
+        if (inSkiCorridor(rx, rz)) continue;
+        var rs = rndR(0.45, 1.15), rsy = rs * rndR(0.5, 0.85);
         push('rockSnow', rx, heightAt(rx, rz) + rsy * 0.28, rz, rs, rsy, rs * rndR(0.8, 1.2), RND() * 6.283, RND() * 0.4, RND() * 0.4);
       }
       for (var ic = 0; ic < 26; ic++) {
@@ -1087,6 +1142,7 @@
         var ix = TARN.x + Math.cos(ang) * TARN.rx * rad, iz = TARN.z + Math.sin(ang) * TARN.rz * rad;
         if (ic >= 16) { var sp = scatter(1, -90, 52, 30, 76, 1.2, 1.4, 60)[0]; if (!sp) continue; ix = sp[0]; iz = sp[1]; }
         if (nearWater(ix, iz, 0.3)) continue;
+        if (ic >= 16 && inSkiCorridor(ix, iz)) continue;
         var isc = rndR(0.5, 1.45);
         push('ice', ix, heightAt(ix, iz) + 0.28 * isc, iz, isc * rndR(0.7, 1.1), isc * rndR(1.0, 1.9), isc * rndR(0.7, 1.1), RND() * 6.283, rndR(-0.25, 0.25), rndR(-0.25, 0.25));
       }
@@ -1426,6 +1482,75 @@
     h.position.set(0.5, 0.95, 0.15); h.rotation.z = 0.5; h.castShadow = true; g.add(h);
     box(stoneM, 0.63, 1.08, 0.15, 0.28, 0.16, 0.16);
     g.position.set(0, 0, -8);
+    parent.add(g);
+  }
+
+  /* ======================================================================
+   *  v4 滑雪场装饰：山顶起点门 + 沿途旗门 + 山脚入口门（横幅 canvas 文字）
+   * ====================================================================== */
+  function makeBannerTex(T, text, bg, fg) {
+    var c = document.createElement('canvas'); c.width = 512; c.height = 80;
+    var g = c.getContext('2d');
+    g.fillStyle = bg; g.fillRect(0, 0, 512, 80);
+    g.fillStyle = 'rgba(0,0,0,0.16)'; g.fillRect(0, 68, 512, 12);
+    g.fillStyle = 'rgba(255,255,255,0.82)'; g.fillRect(10, 8, 492, 3); g.fillRect(10, 69, 492, 3);
+    g.fillStyle = fg;
+    g.font = 'bold 46px "Microsoft YaHei","PingFang SC","Noto Sans CJK SC",sans-serif';
+    g.textAlign = 'center'; g.textBaseline = 'middle';
+    g.fillText(text, 256, 41);
+    var tx = ownTex(new T.CanvasTexture(c));
+    try { tx.anisotropy = ANISO; } catch (e) {}
+    return tx;
+  }
+
+  function buildSkiRun(T, parent) {
+    var g = new T.Group();
+    function lam(hex) {
+      if (HIGH) return ownMat(new T.MeshPhongMaterial({ color: hex, shininess: 10, specular: 0x1c1c1c }));
+      return ownMat(new T.MeshLambertMaterial({ color: hex }));
+    }
+    var wood = lam(0x8a5a36), woodD = lam(0x5e3f2c), redM = lam(0xd9584c), blueM = lam(0x4f86e2), goldM = lam(0xe8c15a);
+    var dirX = MT_DIR.x, dirZ = MT_DIR.z, perpX = MT_DIR.px, perpZ = MT_DIR.pz;
+    var ang = Math.atan2(-perpZ, perpX);
+    function gate(cx, cz, half, poleH, text, bg, fg) {
+      var hy = heightAt(cx, cz);
+      for (var s = -1; s <= 1; s += 2) {
+        var px = cx + perpX * half * s, pz = cz + perpZ * half * s;
+        var py = heightAt(px, pz);
+        var pole = new T.Mesh(ownGeo(new T.CylinderGeometry(0.075, 0.1, poleH, 7)), wood);
+        pole.position.set(px, py + poleH * 0.5 - 0.14, pz);
+        pole.castShadow = true; g.add(pole);
+        var cap = new T.Mesh(ownGeo(new T.SphereGeometry(0.14, 8, 6)), goldM);
+        cap.position.set(px, py + poleH - 0.1, pz); g.add(cap);
+      }
+      var bar = new T.Mesh(ownGeo(new T.BoxGeometry(half * 2 + 0.3, 0.14, 0.14)), woodD);
+      bar.position.set(cx, hy + poleH - 0.3, cz); bar.rotation.y = ang; bar.castShadow = true; g.add(bar);
+      if (text) {
+        var tex = makeBannerTex(T, text, bg || '#a8392f', fg || '#fff3d6');
+        var bmat = ownMat(new T.MeshBasicMaterial({ map: tex, side: T.DoubleSide }));
+        var ban = new T.Mesh(ownGeo(new T.PlaneGeometry(Math.min(half * 2 - 0.15, 5.8), 0.68)), bmat);
+        ban.position.set(cx, hy + poleH - 0.74, cz); ban.rotation.y = ang; g.add(ban);
+      }
+    }
+    // 山顶起点门
+    gate(MT.x + dirX * 2.8, MT.z + dirZ * 2.8, 3.0, 3.1, '雪山滑雪道', '#b1402f', '#fff3d6');
+    // 山脚入口门（从营地一路向北先看到它）
+    gate(MT.x + dirX * (MT.rz - 1.4), MT.z + dirZ * (MT.rz - 1.4), 4.3, 3.5, '滑 雪 场', '#2f4f7a', '#eaf4ff');
+    // 沿途 4 组红蓝旗门
+    var ks = [0.24, 0.46, 0.68, 0.87];
+    for (var i = 0; i < ks.length; i++) {
+      var k = ks[i];
+      var cx2 = MT.x + dirX * MT.rz * k, cz2 = MT.z + dirZ * MT.rz * k;
+      for (var s2 = -1; s2 <= 1; s2 += 2) {
+        var fx = cx2 + perpX * 2.35 * s2, fz = cz2 + perpZ * 2.35 * s2;
+        var fy = heightAt(fx, fz);
+        var pole2 = new T.Mesh(ownGeo(new T.CylinderGeometry(0.04, 0.055, 1.95, 6)), woodD);
+        pole2.position.set(fx, fy + 0.9, fz); pole2.castShadow = true; g.add(pole2);
+        var flag = new T.Mesh(ownGeo(new T.BoxGeometry(0.56, 0.3, 0.035)), (s2 < 0) ? redM : blueM);
+        flag.position.set(fx + dirX * 0.27, fy + 1.68, fz + dirZ * 0.27);
+        flag.rotation.y = ang; flag.castShadow = true; g.add(flag);
+      }
+    }
     parent.add(g);
   }
 
@@ -1848,6 +1973,7 @@
     var glowTex = makeGlowTex(T);
     var nInst = buildProps(T, group, glowTex);
     buildCraftStation(T, group);
+    buildSkiRun(T, group);
     buildSnowfall(T, group, glowTex);
     var nPart = buildParticles(T, group);
     buildVolumetric(T, group);
@@ -2034,6 +2160,8 @@
     update: update,
     tunePost: tunePost,
     heightAt: function (x, z) { return READY ? heightAt(x, z) : 0; },
+    mountH: function (x, z) { return READY ? mountainH(x, z) : 0; },
+    ski: { x: MT.x, z: MT.z, rx: MT.rx, rz: MT.rz, h: MT.h, dirX: MT_DIR.x, dirZ: MT_DIR.z, perpX: MT_DIR.px, perpZ: MT_DIR.pz },
     isWater: isWater,
     isBlocked: isBlocked,
     biomeAt: biomeAt,
@@ -2042,7 +2170,7 @@
         tier: HIGH ? 'high' : 'low', touch: TOUCH,
         stream: STREAM.length, peaks: PEAKS.length,
         ponds: PONDS.map(function (p) { return { x: p.x, z: p.z, r: p.r }; }),
-        tarn: TARN, particles: addPts ? 1 : 0, shafts: shaftDefs.length,
+        tarn: TARN, particles: addPts ? 1 : 0, shafts: shaftDefs.length, mount: { x: MT.x, z: MT.z, h: MT.h },
         hasSky: !!ENVU, hasWaterU: !!WU
       };
     }

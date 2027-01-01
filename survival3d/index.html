@@ -668,7 +668,7 @@
   </div>
 
 <!-- 第二关地图 v2（程序化地形模块，由 buildLevel2Deco / terrainH / update 调用） -->
-<script src="./map2.js?v=3"></script>
+<script src="./map2.js?v=4"></script>
 <!-- models3d.js（内嵌角色 GLB base64）改为进游戏前按需异步注入，不再阻塞首屏解析与引擎加载 -->
 <script>
 (() => {
@@ -689,7 +689,7 @@
   const BEST_KEY = 'survival3d-best-v1';
   const MUTE_KEY = 'survival3d-mute';
   const MODEL_KEY = 'survival3d-model-v1';
-  const GAME_VER = 'v1.40';          // 发布新版本时改这里：菜单会显示，旧缓存页面也会自动检测更新
+  const GAME_VER = 'v1.41';          // 发布新版本时改这里：菜单会显示，旧缓存页面也会自动检测更新
 
   // 跳跃手感
   const GRAVITY = 26;            // 重力加速度
@@ -790,7 +790,8 @@
     elite: { hp: 230, speed: 3.0, dmg: 16, r: 1.75, xp: 8 },
     elite_deer:  { hp: 420, speed: 3.45, dmg: 24, r: 1.5, xp: 14 }, // 粉发鹿角精英：自动追踪缓慢子弹，掩体躲避（较难）
     elite_coral:{ hp: 420, speed: 3.25, dmg: 26, r: 1.5, xp: 14 }, // 蓝发珊瑚精英：跳跃落地蓝色水波，掩体/跳跃躲避（较难）
-    boss:  { hp: 6000, speed: 2.6, dmg: 34, r: 1.95, xp: 12 }
+    boss:  { hp: 6000, speed: 2.6, dmg: 34, r: 1.95, xp: 12 },
+    final_boss: { hp: 2400, speed: 2.35, dmg: 30, r: 1.45, xp: 30 }  // v1.41 第二关最终 Boss：雪域霸主（占位数值，后续调）
   };
 
   // 本关头目：170 秒（约三分钟）登场；翻滚（躲避）手感
@@ -858,9 +859,21 @@
   ];
   // 第二关怪物索敌（主动攻击）范围：仅当玩家进入范围，怪物才会主动攻击；
   // 实际生效值再由 playerViewRadius()（当前镜头可见的地面半径）封顶，保证攻击范围不大于玩家视野。
-  const L2_AGGRO_R = { slime: 9, pack: 11, bat: 11, dart: 12, brute: 10, heavy: 10, elite_deer: 10, elite_coral: 10, elite: 10 };
+  const L2_AGGRO_R = { slime: 9, pack: 11, bat: 11, dart: 12, brute: 10, heavy: 10, elite_deer: 10, elite_coral: 10, elite: 10, final_boss: 20 };
   const L2_AGGRO_HYST = 1.35;   // 脱战距离倍率（迟滞，避免在边界反复进出战斗）
   const L2_ELITE_AGRO = 12;     // 精英怪被玩家主动攻击后的反击持续时间（秒）
+  // v1.41 滑雪（第二关雪山）：踏上雪坡后推动方向键即切入滑行——下坡加速、方向键转向、空格起跳、反向推键刹车
+  const SKI_MIN_H = 0.35;        // 山体积雪高度阈值（高于此视为雪坡）
+  const SKI_SLOPE_G = 8.8;       // 下坡重力加速度（乘以坡度）
+  const SKI_STEER = 13.0;        // 方向键转向推进加速度
+  const SKI_FRICTION = 0.5;      // 雪面摩擦（每秒速度衰减比例）
+  const SKI_MAX_SPEED = 13.5;    // 滑行速度上限（单位/秒）
+  const SKI_EXIT_SPEED = 1.6;    // 滑出雪线后减速到此值以下恢复步行
+  const SKI_TRAIL_N = 120;       // 雪痕池片数（左右雪板印共用）
+  const SKI_TRAIL_GAP = 0.075;   // 每隔多少米落一段雪痕
+  const SKI_TRAIL_LIFE = 6.0;    // 雪痕存在秒数（末段淡出）
+  // v1.41 最终 Boss：第二关雪域霸主（混元3D 模型；占位 AI / 数值，技能与阶段后续版本再加）
+  const FINAL_BOSS_AT = 22;      // 入夜后经过多少秒在雪山之巅苏醒（仅第二关，每局一次）
   // 装备掉落物按标签配色：生存=青盾、攻击=橙斧、成长=绿靴
   const EQUIP_TAG_COLOR = { '生存': 0x5ec6ff, '攻击': 0xff8a5a, '成长': 0x7be08a };
 
@@ -914,6 +927,7 @@
   let GLOW_TEX;
   const GEO = {}, MAT = {};
   const enemies = [], projs = [], gems = [], parts = [], blades = [], obstacles = [], fadeObjs = [], shocks = [], pickups = [], boyBlades = [], sonicRings = [], enemyOrbs = [], waves = [], resources = [], foods = [], equipmentPicks = [];
+  const skiTrails = [];   // v1.41 雪痕池（雪山滑行留下的雪板印，随时间淡出）
   const waterPools = [];   // 第二关可涉水水塘：{ x, z, r }，供家禽就近下水、玩家入水减速判定
   const craftStation = { x: 0, z: 0, active: false };  // 第二关合成台位置与可见性
   // 外围高山峰（高斯隆起，纯视觉背景山）：每局 buildLevel2Deco 内随机生成位置/高度/半径
@@ -941,11 +955,17 @@
     }
     return 0;
   }
+  // v1.41 玩家所处地面高度（第一关 0；第二关含雪山）
+  function groundH(x, z) { return level === 2 ? terrainH(x, z) : 0; }
+  // v1.41 滑雪状态：vx/vz 世界速度分量；on=正在滑行；inSnow=站在雪坡上
+  const ski = { on: false, vx: 0, vz: 0, inSnow: false, sprayT: 0, lastTrailX: 0, lastTrailZ: 0 };
+  let _skiQY = null, _skiQN = null, _skiUp = null, _skiN = null;
   let boyUltG = null;
   let SNACKS = [], shockCursor = 0;
 
   let state = 'loading';
   let elapsed = 0, kills = 0, spawnTimer = 0, eliteIdx = 0, bossSpawned = false;
+  let finalBossSpawned = false;   // v1.41 第二关最终 Boss 本局是否已苏醒
   let peaceTimer = 0, nightTimer = 0, eliteTimer = 0;   // 第二关：白天中立怪 / 夜晚敌对怪 / 精英怪刷新计时
   let level = 1;                  // 1=人类讨伐奶蛙；2=重生为小奶蛙的开放关卡
   let bodyScale = 1;              // 主角体型倍率（第二关随等级正增长）
@@ -1405,8 +1425,8 @@
 
   async function ensureModel(id) {
     await decodeModel(id);
-    // 后台补解完成后，若玩家当前仍选中它、且此刻用的是程序化兜底造型，则替换为 GLB
-    if (modelId === id && modelHolders[id] && !glbMode) setPlayerModel(id);
+    // 后台补解完成后，若玩家当前仍选中它、且此刻用的是程序化兜底造型，则替换为 GLB（第二关小奶蛙造型不替换）
+    if (modelId === id && modelHolders[id] && !glbMode && level !== 2) setPlayerModel(id);
   }
 
   async function loadPlayerModels() {
@@ -1544,6 +1564,55 @@
       group.userData.animName = '';
       playBossClip(group, 'idle', 0);
     }
+  }
+
+  // ---- v1.41 最终 Boss（混元 3D 生成 · 紫金霸主）：懒加载 GLB，失败回退程序化重甲造型 ----
+  let finalBossGlbHolder = null, finalBossGlbPromise = null, finalBossGlbFailed = false;
+  function loadFinalBossGlbTemplate() {
+    if (finalBossGlbHolder) return Promise.resolve(finalBossGlbHolder);
+    if (finalBossGlbFailed) return Promise.resolve(null);
+    if (finalBossGlbPromise) return finalBossGlbPromise;
+    finalBossGlbPromise = (async () => {
+      try {
+        await loadGLTF();
+        if (!gltfLoader) gltfLoader = new THREE.GLTFLoader();
+        const gltf = await new Promise((res, rej) => gltfLoader.load('models/final_boss.glb?v=1', res, undefined, rej));
+        const sc = gltf.scene;
+        sc.traverse((o) => {
+          if (!o.isMesh) return;
+          o.castShadow = true;
+          o.receiveShadow = false;
+          o.material = Array.isArray(o.material) ? o.material.map(convertGLBMaterial) : convertGLBMaterial(o.material);
+        });
+        sc.updateMatrixWorld(true);
+        const box = new THREE.Box3().setFromObject(sc);
+        const size = box.getSize(new THREE.Vector3());
+        if (!(size.y > 0)) { finalBossGlbFailed = true; return null; }
+        const k = 1.6 / size.y;   // 归一化到 1.6 高（× ENEMY_LOOK.final_boss.scale 3.0 ≈ 4.8 单位巨躯）
+        const cx = (box.min.x + box.max.x) / 2, cz = (box.min.z + box.max.z) / 2;
+        sc.scale.setScalar(k);
+        sc.position.set(-cx * k, -box.min.y * k, -cz * k);
+        const holder = new THREE.Group();
+        holder.add(sc);
+        finalBossGlbHolder = holder;
+        return holder;
+      } catch (e) {
+        console.warn('Final boss GLB load failed, fallback to low-poly', e);
+        finalBossGlbFailed = true;
+        return null;
+      }
+    })();
+    return finalBossGlbPromise;
+  }
+  async function attachFinalBossFigureGlb(group, fig) {
+    const tpl = await loadFinalBossGlbTemplate();
+    if (!tpl || !fig.parent) return;
+    while (fig.children.length) fig.remove(fig.children[0]);
+    const inst = tpl.clone(true);
+    fig.add(inst);
+    fig.userData.belly = inst;
+    group.userData.belly = inst;
+    group.userData.finalGlb = true;
   }
 
   function fail(msg) {
@@ -2013,6 +2082,13 @@
       const m = new THREE.SpriteMaterial({ map: GLOW_TEX, color: 0xffffff, transparent: true, opacity: 1, blending: THREE.AdditiveBlending, depthWrite: false });
       const sp = new THREE.Sprite(m); sp.visible = false; scene.add(sp);
       parts.push({ mesh: sp, x: 0, y: 0, z: 0, vx: 0, vy: 0, vz: 0, life: 0, max: 1, size: 1, grav: 0 });
+    }
+    // v1.41 雪痕池：两侧雪板印（贴地半透明片，共享几何、各自材质便于单独淡出）
+    const trailGeo = new THREE.PlaneGeometry(0.17, 1.05).rotateX(-Math.PI / 2);
+    for (let i = 0; i < SKI_TRAIL_N; i++) {
+      const mat = new THREE.MeshBasicMaterial({ color: 0x55719f, transparent: true, opacity: 0, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3 });
+      const m = new THREE.Mesh(trailGeo, mat); m.visible = false; m.renderOrder = 2; scene.add(m);
+      skiTrails.push({ mesh: m, x: 0, z: 0, life: 0, max: SKI_TRAIL_LIFE });
     }
     // 弹幕池（光弹 / 少女零食 / 少年回旋双刀共用，发射时切换几何体）
     for (let i = 0; i < PROJ_MAX; i++) {
@@ -3503,7 +3579,8 @@
     elite: { fig: 'fox',    scale: 0.80, color: '#ff86c0' },
     elite_deer:  { fig: 'deer',  scale: 0.82 },   // 粉发鹿角精英（低模占位，待 GLB）
     elite_coral:{ fig: 'coral', scale: 0.82 },   // 蓝发珊瑚精英（低模占位，待 GLB）
-    boss:  { fig: 'boss',   scale: 3.05, color: '#ffcf2e' }
+    boss:  { fig: 'boss',   scale: 3.05, color: '#ffcf2e' },
+    final_boss: { fig: 'final', scale: 3.0 }   // v1.41 最终 Boss：混元3D GLB（归一化 1.6 高 × 3.0 ≈ 4.8）
   };
 
   let E = null;
@@ -3992,6 +4069,24 @@
     g.userData.armL = armLc; g.userData.armR = armRc;
   }
 
+  // v1.41 最终 Boss 程序化兜底造型：紫金重甲巨人（仅 GLB 加载失败 / 加载完成前短暂使用）
+  function makeFinalBossFigure(g) {
+    const armor = lam(0x5b2a86), armorD = lam(0x3a1c5c), gold = lam(0xd8a63c), skin = lam(0x8f6a5a), eye = bas(0xffd45c);
+    const torso = orb(g, armor, 0, 1.02, 0, 0.34, 0.36, 0.24);
+    orb(g, armorD, 0, 0.72, 0, 0.28, 0.2, 0.2);
+    orb(g, gold, 0, 1.26, 0, 0.36, 0.1, 0.25);
+    orb(g, skin, 0, 1.5, 0.02, 0.2, 0.22, 0.2);
+    orb(g, armorD, 0, 1.66, 0, 0.22, 0.08, 0.21);
+    for (const sx of [-1, 1]) {
+      orb(g, armor, sx * 0.4, 1.08, 0, 0.15, 0.32, 0.16);
+      orb(g, skin, sx * 0.42, 0.78, 0.04, 0.13, 0.16, 0.13);
+      orb(g, armorD, sx * 0.18, 0.42, 0, 0.16, 0.42, 0.17);
+      orb(g, gold, sx * 0.18, 0.08, 0.06, 0.17, 0.1, 0.22);
+      orb(g, eye, sx * 0.08, 1.52, 0.19, 0.03, 0.03, 0.02);
+    }
+    g.userData.belly = torso;
+  }
+
     function buildEnemyMesh(kind, variant) {
     const g = new THREE.Group();
     const look = ENEMY_LOOK[kind] || ENEMY_LOOK.slime;
@@ -4006,6 +4101,7 @@
     else if (look.fig === 'deer') { makeDeerFigure(fig); attachEliteFigureGlb(g, fig, 'elite_deer'); }
     else if (look.fig === 'coral') { makeCoralFigure(fig); attachEliteFigureGlb(g, fig, 'elite_coral'); }
     else if (look.fig === 'fowl') makeFowlFigure(fig, look.fowl);
+    else if (look.fig === 'final') { makeFinalBossFigure(fig); attachFinalBossFigureGlb(g, fig); }
     else makeFoxFigure(fig, kind === 'elite');
     fig.scale.setScalar(look.scale);
     g.add(fig);
@@ -4063,6 +4159,13 @@
       g.userData.mouth = mouth;
       g.userData.warnRing = warn;
     }
+    if (kind === 'final_boss') {
+      // 紫金霸主：脚下紫色威压辉光（大小在动画里按体型放大）
+      const aura = glowSprite(0x9b5cff, 5.2, 0.36);
+      aura.position.y = 1.6;
+      g.add(aura);
+      g.userData.aura = aura;
+    }
     return g;
   }
 
@@ -4115,13 +4218,14 @@
     scene.add(group);
     const elite = kind === 'elite' || kind === 'elite_deer' || kind === 'elite_coral';
     const boss = kind === 'boss';
+    const finalBoss = kind === 'final_boss';
     // 被冰冻石冻住时的霜蓝辉光（默认隐藏）
     const kSc = elite ? 1.9 : 1;
     const frost = glowSprite(0x9fe8ff, Math.max(1.5, d.r * 2.7) / kSc, 0);
     frost.position.y = (0.5 + d.r * 0.7) / kSc;
     frost.visible = false;
     group.add(frost);
-    const hpScale = boss ? 1 : (elite ? (1 + elapsed / 160) : (1 + elapsed / 95));
+    const hpScale = (boss || finalBoss) ? 1 : (elite ? (1 + elapsed / 160) : (1 + elapsed / 95));
     const e = {
       kind, group, x: pos.x, z: pos.z, r: d.r, dmg: d.dmg, xp: d.xp,
       hp: Math.round(d.hp * hpScale), maxHp: Math.round(d.hp * hpScale),
@@ -4136,16 +4240,16 @@
       alert: group.userData.alert || null, shootCd: 1 + Math.random() * 1.5, leapT: 0, vy: 0, hopY: 0,
       neutral: kind === 'calf' || kind === 'chicken' || kind === 'duck', agroT: 0, wanderA: Math.random() * 6.28, wanderT: Math.random() * 3,
       // 第二关索敌状态：aggro=已进入战斗（主动攻击）；aggroT=精英被玩家主动攻击后的反击倒计时；aggroR=索敌范围（会被玩家视野封顶）
-      aggro: false, aggroT: 0, aggroR: L2_AGGRO_R[kind] || 12
+      aggro: finalBoss, aggroT: 0, aggroR: L2_AGGRO_R[kind] || 12, finalBoss
     };
-    if (elite || boss) {
-      e.bar = makeEliteBar(boss ? 0xff2626 : 0xff3030);
+    if (elite || boss || finalBoss) {
+      e.bar = makeEliteBar(boss ? 0xff2626 : (finalBoss ? 0xb44cff : 0xff3030));
       e.barFill = e.bar.userData.fill;
       scene.add(e.bar);
     }
     enemies.push(e);
-    const burstCol = boss ? '#ff4040' : (elite ? '#ff86c0' : (kind === 'bat' ? '#ffb3d1' : (kind === 'brute' ? '#ffb07a' : '#ffe08a')));
-    spawnBurst(pos.x, 0.5, pos.z, burstCol, elite ? 10 : 4, elite ? 4 : 2.4, 0.32, elite ? 0.7 : 0.5);
+    const burstCol = boss ? '#ff4040' : (finalBoss ? '#b46bff' : (elite ? '#ff86c0' : (kind === 'bat' ? '#ffb3d1' : (kind === 'brute' ? '#ffb07a' : '#ffe08a'))));
+    spawnBurst(pos.x, terrainH(pos.x, pos.z) + 0.5, pos.z, burstCol, finalBoss ? 16 : (elite ? 10 : 4), finalBoss ? 5.5 : (elite ? 4 : 2.4), 0.32, finalBoss ? 1.0 : (elite ? 0.7 : 0.5));
     return e;
   }
 
@@ -4216,6 +4320,14 @@
         const hasCoral = enemies.some(q => !q.dead && q.kind === 'elite_coral');
         if (!hasDeer && elapsed > 18) { spawnEnemy('elite_deer', 10.5); toast('粉发鹿角精英出现！', true); SFX.elite(); }
         else if (!hasCoral && elapsed > 40) { spawnEnemy('elite_coral', 10.5); toast('蓝发珊瑚精英出现！', true); SFX.elite(); }
+      }
+      // v1.41 最终 Boss：入夜后在雪山之巅苏醒（每局一次；占位刷新，击败后不重生）
+      if (!finalBossSpawned && elapsed > FINAL_BOSS_AT && window.MAP2 && MAP2.ski) {
+        finalBossSpawned = true;
+        spawnEnemy('final_boss', null, { x: MAP2.ski.x, z: MAP2.ski.z });
+        toast('雪域霸主 · 于雪山之巅苏醒！', true);
+        camShake = Math.max(camShake, 0.6);
+        SFX.elite();
       }
     } else {
       // 白天：只缓慢补温顺中立生物（兔/鸡/鸭）；不主动刷敌对。家禽就近水塘活动
@@ -4388,14 +4500,14 @@
         }
         p.life -= dt;
         if (p.life <= 0 || p.x * p.x + p.z * p.z > 34 * 34) { killProj(p); continue; }
-        p.mesh.position.set(p.x, p.y + Math.sin(p.t * 12) * 0.06, p.z);
+        p.mesh.position.set(p.x, terrainH(p.x, p.z) + p.y + Math.sin(p.t * 12) * 0.06, p.z);
         p.core.rotation.y += dt * (p.returning ? 27 : 20);
         p.core.rotation.z = 0.18 + Math.sin(p.t * 10) * 0.22;
         p.core.rotation.x = Math.sin(p.t * 7) * 0.12;
       } else {
         p.x += p.vx * dt; p.z += p.vz * dt; p.life -= dt;
         if (p.life <= 0 || p.x * p.x + p.z * p.z > 34 * 34) { killProj(p); continue; }
-        p.mesh.position.set(p.x, p.y + Math.sin(p.life * 26) * 0.05, p.z);
+        p.mesh.position.set(p.x, terrainH(p.x, p.z) + p.y + Math.sin(p.life * 26) * 0.05, p.z);
         if (p.kind === 'snack') {
           p.core.rotation.x += dt * 3.0; p.core.rotation.y += dt * 4.4; p.core.rotation.z += dt * 1.2;
         }
@@ -4441,7 +4553,7 @@
     boyUltG.visible = n > 0;
     for (let i = 0; i < boyBlades.length; i++) boyBlades[i].g.visible = i < n;
   }
-  function enemyTier(e) { return e.elite ? 3 : (e.kind === 'brute' ? 2 : 1); }
+  function enemyTier(e) { return (e.elite || e.finalBoss) ? 3 : (e.kind === 'brute' ? 2 : 1); }
 
   // 少年大招：近战双刀 360° 斩击（命中范围内全部怪物，攻击大幅提升）
   function meleeSlash() {
@@ -4754,7 +4866,7 @@
 
   function collectPickup(p) {
     p.active = false; p.mesh.visible = false;
-    spawnBurst(p.x, 0.75, p.z, p.kind === 'magnet' ? '#ff8a9a' : '#9fe8ff', 12, 3.4, 0.45, 0.5);
+    spawnBurst(p.x, terrainH(p.x, p.z) + 0.75, p.z, p.kind === 'magnet' ? '#ff8a9a' : '#9fe8ff', 12, 3.4, 0.45, 0.5);
     if (p.kind === 'magnet') {
       let n = 0;
       for (let i = 0; i < gems.length; i++) {
@@ -4805,7 +4917,7 @@
       const pk = Math.min(1, p.t * 4);
       const sc = 0.3 + 0.7 * (1 - Math.pow(1 - pk, 3)) + Math.sin(pk * Math.PI) * 0.16;
       p.mesh.scale.setScalar(sc);
-      p.mesh.position.set(p.x, 0.52 + Math.sin(p.t * 3.1) * 0.1, p.z);
+      p.mesh.position.set(p.x, terrainH(p.x, p.z) + 0.52 + Math.sin(p.t * 3.1) * 0.1, p.z);
       if (p.kind === 'magnet') p.mag.rotation.y += dt * 2.4; else p.frz.rotation.y += dt * 2.0;
       p.mesh.visible = p.life > 4 || Math.sin(p.life * 16) > -0.3;
       const dx = P.x - p.x, dz = P.z - p.z;
@@ -4822,14 +4934,14 @@
       const rr = 6 + Math.random() * Math.max(4, R - 6);
       r.x = Math.sin(a) * rr; r.z = Math.cos(a) * rr;
       if (window.MAP2 && MAP2.isBlocked) {
-        for (let tr = 0; tr < 10 && MAP2.isBlocked(r.x, r.z); tr++) {
+        for (let tr = 0; tr < 14 && (MAP2.isBlocked(r.x, r.z) || (MAP2.mountH && MAP2.mountH(r.x, r.z) > 0.3)); tr++) {
           const ta2 = Math.random() * 6.28, trr = 6 + Math.random() * Math.max(4, R - 6);
           r.x = Math.sin(ta2) * trr; r.z = Math.cos(ta2) * trr;
         }
       }
       r.active = true;
       r.mesh.visible = true;
-      r.mesh.position.set(r.x, r.baseY, r.z);
+      r.mesh.position.set(r.x, r.baseY + terrainH(r.x, r.z), r.z);
     }
   }
 
@@ -4842,14 +4954,14 @@
     P.mats = P.matBerry + P.matHerb + P.matOre;
     gainXp(RES_XP);                             // 折算经验喂体型成长
     const col = r.kind === 0 ? '#ff7a6b' : (r.kind === 1 ? '#8fe87a' : '#c2c2d0');
-    spawnBurst(r.x, 0.7, r.z, col, 8, 2.6, 0.3, 0.45);
+    spawnBurst(r.x, terrainH(r.x, r.z) + 0.7, r.z, col, 8, 2.6, 0.3, 0.45);
   }
 
   function updateResources(dt) {
     for (const r of resources) {
       if (!r.active) continue;
       r.phase += dt;
-      r.mesh.position.y = r.baseY + Math.sin(r.phase * 2.2) * 0.08;
+      r.mesh.position.y = r.baseY + terrainH(r.x, r.z) + Math.sin(r.phase * 2.2) * 0.08;
       r.mesh.rotation.y += dt * 1.4;
       const dx = P.x - r.x, dz = P.z - r.z;
       if (dx * dx + dz * dz < 1.3 * 1.3) collectResource(r);
@@ -4871,7 +4983,7 @@
   function collectFood(f) {
     f.active = false; f.mesh.visible = false;
     P.matMeat = Math.min(99, (P.matMeat | 0) + 1);   // 生肉进背包，可在背包里食用（+MEAT_FOOD）
-    spawnBurst(f.x, 0.6, f.z, '#ff9a8a', 8, 2.4, 0.3, 0.42);
+    spawnBurst(f.x, terrainH(f.x, f.z) + 0.6, f.z, '#ff9a8a', 8, 2.4, 0.3, 0.42);
   }
 
   // 击杀掉落装备：从尚未拥有的合成配方里随机掉一件；全部已拥有则返回 false（调用方回退掉宝石）
@@ -4902,7 +5014,7 @@
       P.equipped[r.id] = true;
       r.apply();
       toast(`获得装备 · ${r.name}`, true);
-      spawnBurst(q.x, 0.7, q.z, '#ffe08a', 10, 3.0, 0.35, 0.5);
+      spawnBurst(q.x, terrainH(q.x, q.z) + 0.7, q.z, '#ffe08a', 10, 3.0, 0.35, 0.5);
       SFX.select();
     }
     q.recipeId = null;
@@ -4924,7 +5036,7 @@
         const step = Math.min(d, 6.5 * dt);
         q.x += dx / d * step; q.z += dz / d * step;
       }
-      q.mesh.position.set(q.x, 0.55 + Math.sin(q.phase * 3) * 0.09, q.z);
+      q.mesh.position.set(q.x, terrainH(q.x, q.z) + 0.55 + Math.sin(q.phase * 3) * 0.09, q.z);
       q.core.rotation.y += dt * 3.4;
       q.glow.material.opacity = 0.62 + Math.sin(q.phase * 4) * 0.08;
       dx = P.x - q.x; dz = P.z - q.z; d = Math.hypot(dx, dz);
@@ -4948,7 +5060,7 @@
         const d = Math.sqrt(d2) || 0.001;
         f.x += dx / d * Math.min(d, 6 * dt); f.z += dz / d * Math.min(d, 6 * dt);
       }
-      f.mesh.position.set(f.x, 0.5 + Math.sin(f.phase * 3) * 0.08, f.z);
+      f.mesh.position.set(f.x, terrainH(f.x, f.z) + 0.5 + Math.sin(f.phase * 3) * 0.08, f.z);
       f.core.rotation.y += dt * 3;
       f.mesh.visible = f.life > 4 || Math.sin(f.life * 16) > -0.3;
       if (d2 < 1.15 * 1.15) collectFood(f);
@@ -4985,8 +5097,9 @@
       e.aggro = true;
     }
     const sp = Math.hypot(vx, vz) || 1;
-    const baseKb = (e.elite || e.boss) ? 0.6 : (e.kind === 'brute' ? 1.2 : 2.6);
-    const kb = kbPower == null ? baseKb : kbPower;
+    const baseKb = (e.elite || e.boss || e.finalBoss) ? 0.6 : (e.kind === 'brute' ? 1.2 : 2.6);
+    let kb = kbPower == null ? baseKb : kbPower;
+    if (e.finalBoss) kb *= 0.18;   // 最终 Boss 体重极大，仅轻微受击退
     e.kbx = vx / sp * kb; e.kbz = vz / sp * kb;
     if (e.hp <= 0) killEnemy(e);
   }
@@ -5009,6 +5122,20 @@
         }
       }
       toast('击败精英怪！掉落一件装备 · 回复 12 生命');
+      SFX.elite();
+    } else if (e.finalBoss) {
+      // v1.41 最终 Boss 击杀：紫色大爆 + 金白碎光 + 一圈大宝石（不触发通关结算，后续版本再接剧情）
+      camShake = Math.max(camShake, 0.9);
+      heal(30);
+      spawnBurst(e.x, 2.2, e.z, '#b46bff', 26, 7.5, 0.8, 1.3);
+      spawnBurst(e.x, 1.8, e.z, '#ffd45c', 18, 6.0, 0.7, 1.0);
+      spawnBurst(e.x, 1.4, e.z, '#f2f8ff', 14, 4.4, 0.6, 0.9);
+      for (let i = 0; i < 12; i++) {
+        const a = i / 12 * Math.PI * 2;
+        dropGem(e.x + Math.sin(a) * 1.6, e.z + Math.cos(a) * 1.6, 3, true);
+      }
+      toast('击败雪域霸主！回复 30 生命', true);
+      SFX.stopLaugh();
       SFX.elite();
     } else if (e.boss) {
       camShake = Math.max(camShake, 0.8);
@@ -5052,11 +5179,11 @@
     const t = e.dying.t;
     const g = e.group;
     const base = e.deadScale || e.baseScale;
-    const col = e.kind === 'bat' ? '#ffb3d1' : (e.kind === 'brute' ? '#ffb07a' : '#ffe08a');
+    const col = e.kind === 'final_boss' ? '#b46bff' : (e.kind === 'bat' ? '#ffb3d1' : (e.kind === 'brute' ? '#ffb07a' : '#ffe08a'));
     if (t < FALL) {
       const k = t / FALL, ease = 1 - Math.pow(1 - k, 3);
-      const fallAng = e.boss ? 1.5 : 1.35;
-      const sink = e.boss ? 0.22 : 0.12;
+      const fallAng = (e.boss || e.finalBoss) ? 1.5 : 1.35;
+      const sink = (e.boss || e.finalBoss) ? 0.22 : 0.12;
       g.rotation.x = ease * fallAng;
       g.rotation.z = 0;
       g.position.y = 0.01 - ease * sink;
@@ -5065,15 +5192,15 @@
       // 倒地落地瞬间：Boss 砸地扬尘 + 二次短促震屏（仅触发一次）
       if (!e.dying.landed) {
         e.dying.landed = true;
-        if (e.boss) {
+        if (e.boss || e.finalBoss) {
           camShake = Math.max(camShake, 0.5);
-          spawnBurst(e.x, 0.15, e.z, '#c9a87a', 20, 3.6, 0.5, 0.5, 1.4);
-          spawnBurst(e.x, 0.2, e.z, '#ffe0b0', 10, 2.4, 0.4, 0.4, 1.1);
+          spawnBurst(e.x, terrainH(e.x, e.z) + 0.15, e.z, e.finalBoss ? '#eef3ff' : '#c9a87a', 20, 3.6, 0.5, 0.5, 1.4);
+          spawnBurst(e.x, terrainH(e.x, e.z) + 0.2, e.z, '#ffe0b0', 10, 2.4, 0.4, 0.4, 1.1);
         }
       }
       const k = Math.min(1, (t - FALL) / FADE), ease = 1 - Math.pow(1 - k, 2);
       g.scale.setScalar(Math.max(0, base * (1 - ease)));
-      g.position.y = 0.01 - (e.boss ? 0.22 : 0.12) + ease * 0.55;
+      g.position.y = 0.01 - ((e.boss || e.finalBoss) ? 0.22 : 0.12) + ease * 0.55;
       g.rotation.x = e.boss ? 1.5 : 1.35;
       if (Math.random() < dt * 14) spawnBurst(e.x, 0.7, e.z, col, 1, 1.6, 0.22, 0.34);
     }
@@ -5169,7 +5296,7 @@
       const pk = g.pop;
       const popEase = 1 + 2.4 * Math.pow(pk - 1, 3) + 1.4 * Math.pow(pk - 1, 2);
       const spinK = g.pulled ? 2.4 : 1;
-      const gy = 0.5 + Math.sin(g.phase * 3) * 0.085 + (g.vt > 0 ? Math.sin(Math.max(0, g.vt) * 10) * 1.1 : 0);
+      const gy = terrainH(g.x, g.z) + 0.5 + Math.sin(g.phase * 3) * 0.085 + (g.vt > 0 ? Math.sin(Math.max(0, g.vt) * 10) * 1.1 : 0);
       g.mesh.position.set(g.x, gy, g.z);
       g.mesh.scale.setScalar(g.base * (0.35 + 0.65 * popEase));
       g.core.rotation.y += dt * 3.4 * spinK;
@@ -5183,7 +5310,7 @@
       }
       if (g.vt <= 0 && d < 0.62) {
         g.active = false; g.pulled = false; g.spd = 0; g.mesh.visible = false;
-        spawnBurst(g.x, 0.7, g.z, cfg.burst, g.tier >= 3 ? 7 : 3, g.tier >= 3 ? 3.2 : 1.9, 0.32, g.tier >= 3 ? 0.5 : 0.32);
+        spawnBurst(g.x, terrainH(g.x, g.z) + 0.7, g.z, cfg.burst, g.tier >= 3 ? 7 : 3, g.tier >= 3 ? 3.2 : 1.9, 0.32, g.tier >= 3 ? 0.5 : 0.32);
         gemSfx();
         gainXp(g.val);
         if (state !== 'playing') return;
@@ -5212,14 +5339,73 @@
     }
   }
 
+  // v1.41 雪痕：在滑行轨迹两侧落一对贴地雪板印（按地形法线贴合坡面），池满则复用最旧
+  let skiTrailCursor = 0;
+  function dropTrailMark(x, z, dx, dz) {
+    const gy = terrainH(x, z);
+    if (!_skiUp) { _skiUp = new THREE.Vector3(0, 1, 0); _skiN = new THREE.Vector3(); _skiQY = new THREE.Quaternion(); _skiQN = new THREE.Quaternion(); }
+    const e0 = 0.35;
+    const hx = (terrainH(x + e0, z) - terrainH(x - e0, z)) / (2 * e0);
+    const hz = (terrainH(x, z + e0) - terrainH(x, z - e0)) / (2 * e0);
+    _skiN.set(-hx, 1, -hz).normalize();
+    _skiQN.setFromUnitVectors(_skiUp, _skiN);
+    _skiQY.setFromAxisAngle(_skiUp, Math.atan2(dx, dz));
+    const px = -dz, pz = dx;
+    for (let s = -1; s <= 1; s += 2) {
+      let slot = null;
+      for (let i = 0; i < skiTrails.length; i++) {
+        const q = skiTrails[(skiTrailCursor + i) % skiTrails.length];
+        if (q.life <= 0) { slot = q; skiTrailCursor = (skiTrailCursor + i + 1) % skiTrails.length; break; }
+      }
+      if (!slot) return;
+      const sx = x + px * 0.2 * s, sz = z + pz * 0.2 * s;
+      slot.x = sx; slot.z = sz; slot.life = slot.max = SKI_TRAIL_LIFE;
+      slot.mesh.visible = true;
+      slot.mesh.position.set(sx + _skiN.x * 0.045, gy + 0.045, sz + _skiN.z * 0.045);
+      slot.mesh.quaternion.copy(_skiQN).multiply(_skiQY);
+      slot.mesh.material.opacity = 0.64;
+    }
+  }
+  function updateSkiFx(dt, sp) {
+    const gy = terrainH(P.x, P.z);
+    if (P.y < 0.3 && sp > 1.2) {
+      // 雪痕：沿滑行轨迹按固定间距落印
+      if (Math.hypot(P.x - ski.lastTrailX, P.z - ski.lastTrailZ) >= SKI_TRAIL_GAP) {
+        ski.lastTrailX = P.x; ski.lastTrailZ = P.z;
+        const dx = ski.vx / (sp || 1), dz = ski.vz / (sp || 1);
+        dropTrailMark(P.x, P.z, dx, dz);
+      }
+      // 扬雪颗粒：雪板后方扇形飞溅的雪雾，速度越快越密
+      ski.sprayT -= dt;
+      if (ski.sprayT <= 0) {
+        ski.sprayT = Math.max(0.035, 0.115 - sp * 0.005);
+        const bx = P.x - (ski.vx / (sp || 1)) * 0.55, bz = P.z - (ski.vz / (sp || 1)) * 0.55;
+        const n = sp > 9 ? 4 : (sp > 5 ? 3 : 2);
+        spawnBurst(bx, gy + 0.16, bz, '#e8f3ff', n, 2.4 + sp * 0.15, 0.36, 0.36 + sp * 0.018, 3.8);
+      }
+    } else {
+      ski.lastTrailX = P.x; ski.lastTrailZ = P.z;
+    }
+  }
+  function updateSkiTrails(dt) {
+    for (let i = 0; i < skiTrails.length; i++) {
+      const q = skiTrails[i]; if (q.life <= 0) continue;
+      q.life -= dt;
+      if (q.life <= 0) { q.mesh.visible = false; q.mesh.material.opacity = 0; continue; }
+      q.mesh.material.opacity = Math.min(1, (q.life / q.max) * 2.6) * 0.64;
+    }
+  }
+
   function updateFx(dt) {
+    updateSkiTrails(dt);
     for (let i = 0; i < parts.length; i++) {
       const pt = parts[i]; if (pt.life <= 0) continue;
       pt.life -= dt;
       if (pt.life <= 0) { pt.mesh.visible = false; continue; }
       pt.vy -= pt.grav * dt;
       pt.x += pt.vx * dt; pt.y += pt.vy * dt; pt.z += pt.vz * dt;
-      if (pt.y < 0.04) { pt.y = 0.04; pt.vy *= -0.35; }
+      const pfy = (level === 2 ? terrainH(pt.x, pt.z) : 0) + 0.04;
+      if (pt.y < pfy) { pt.y = pfy; pt.vy *= -0.35; }
       const k = pt.life / pt.max;
       pt.mesh.position.set(pt.x, pt.y, pt.z);
       const s = pt.size * (0.5 + 0.5 * k);
@@ -5233,7 +5419,7 @@
     if (Math.abs(vg - (hudCache.vg || 0)) > 0.012) { hurtFx.style.opacity = vg.toFixed(2); hudCache.vg = vg; }
     // 脚下光环
     if (ring) {
-      ring.position.set(P.x, 0.035, P.z);
+      ring.position.set(P.x, groundH(P.x, P.z) + 0.035, P.z);
       const rs = 1 + Math.sin(worldTime * 3.2) * 0.05;
       ring.scale.set(rs, 1, rs);
       ring.material.opacity = (state === 'playing' ? 0.34 : 0.26) + Math.sin(worldTime * 3.2) * 0.08;
@@ -5418,7 +5604,7 @@
     }
     // 受击震开身边敌人（精英 / 头目不被震开）
     for (let i = 0; i < enemies.length; i++) {
-      const e = enemies[i]; if (e.dead || e.elite || e.boss) continue;
+      const e = enemies[i]; if (e.dead || e.elite || e.boss || e.finalBoss) continue;
       const dx = e.x - P.x, dz = e.z - P.z, d = Math.hypot(dx, dz) || 0.01;
       if (d < 2.6) { const k = (2.6 - d) * 0.5; e.x += dx / d * k; e.z += dz / d * k; }
     }
@@ -5430,9 +5616,9 @@
     for (let i = 0; i < enemies.length; i++) {
       const e = enemies[i]; if (e.dead) continue;
       const dx = P.x - e.x, dz = P.z - e.z, d = Math.hypot(dx, dz) || 0.01;
-      const danger = 4.0 + e.r * 0.75 + ((e.elite || e.boss) ? 2.2 : 0);
+      const danger = 4.0 + e.r * 0.75 + ((e.elite || e.boss || e.finalBoss) ? 2.2 : 0);
       if (d < danger) {
-        const k = (danger - d) / danger / d, w = (e.elite || e.boss) ? 2.6 : 1;
+        const k = (danger - d) / danger / d, w = (e.elite || e.boss || e.finalBoss) ? 2.6 : 1;
         ax += dx * k * 7 * w; az += dz * k * 7 * w;
       }
     }
@@ -5479,15 +5665,15 @@
     const now = performance.now() / 1000;
     if (P.y <= 0.0001 && P.vy <= 0) {
       P.y = 0.001; P.vy = JUMP_V; P.jumpsUsed = 1; P.jumpPressAt = now; P.landK = 0;
-      spawnBurst(P.x, 0.12, P.z, '#efe4ff', 4, 1.6, 0.3, 0.3, 2.4);
+      spawnBurst(P.x, groundH(P.x, P.z) + 0.12, P.z, '#efe4ff', 4, 1.6, 0.3, 0.3, 2.4);
       SFX.jump();
       setJumpBtnHot(true);
       return;
     }
     if (P.jumpsUsed === 1 && now - P.jumpPressAt >= 0 && now - P.jumpPressAt <= JUMP_DBL_WINDOW) {
       P.vy = JUMP_BOOST_V; P.jumpsUsed = 2;
-      spawnBurst(P.x, P.y + 0.5, P.z, '#ffe08a', 8, 2.6, 0.42, 0.42, 0);
-      spawnBurst(P.x, P.y + 0.5, P.z, '#7be0ff', 5, 2.1, 0.36, 0.34, 0);
+      spawnBurst(P.x, groundH(P.x, P.z) + P.y + 0.5, P.z, '#ffe08a', 8, 2.6, 0.42, 0.42, 0);
+      spawnBurst(P.x, groundH(P.x, P.z) + P.y + 0.5, P.z, '#7be0ff', 5, 2.1, 0.36, 0.34, 0);
       SFX.jump2();
       setJumpBtnHot(false);
       if (jumpBtn) { jumpBtn.classList.remove('boost'); void jumpBtn.offsetWidth; jumpBtn.classList.add('boost'); }
@@ -5507,7 +5693,7 @@
     dx /= l; dz /= l;
     P.rollT = ROLL_DUR; P.rollCd = ROLL_CD;
     P.rollDX = dx; P.rollDZ = dz;
-    spawnBurst(P.x, 0.2, P.z, '#cfe8ff', 5, 1.6, 0.3, 0.34, 2.2);
+    spawnBurst(P.x, groundH(P.x, P.z) + 0.2, P.z, '#cfe8ff', 5, 1.6, 0.3, 0.34, 2.2);
     SFX.land();
   }
 
@@ -5533,6 +5719,37 @@
     let il = Math.hypot(ix, iz);
     if (il > 1) { ix /= il; iz /= il; il = 1; }
     const moving = il > 0.08 && !slamBusy;
+    // ----- v1.41 滑雪：雪坡上推进方向键切入滑行；下坡加速、方向键转向、反向推键刹车 -----
+    const snowHere = level === 2 && !!(window.MAP2 && MAP2.ready && MAP2.mountH) && MAP2.mountH(P.x, P.z) > SKI_MIN_H;
+    ski.inSnow = snowHere;
+    if (ski.on) {
+      const sp00 = Math.hypot(ski.vx, ski.vz);
+      if (!snowHere) {
+        // 滑出雪线：强摩擦减速，速度足够低后退出滑行恢复步行
+        ski.vx *= Math.max(0, 1 - 4.2 * dt); ski.vz *= Math.max(0, 1 - 4.2 * dt);
+        if (Math.hypot(ski.vx, ski.vz) < SKI_EXIT_SPEED) { ski.on = false; ski.vx = 0; ski.vz = 0; }
+      } else {
+        const e0 = 0.45;
+        const gx = (terrainH(P.x + e0, P.z) - terrainH(P.x - e0, P.z)) / (2 * e0);
+        const gz = (terrainH(P.x, P.z + e0) - terrainH(P.x, P.z - e0)) / (2 * e0);
+        const airK = P.y > 0.05 ? 0.25 : 1;   // 腾空时坡力/转向/摩擦减弱
+        ski.vx += -gx * SKI_SLOPE_G * airK * dt; ski.vz += -gz * SKI_SLOPE_G * airK * dt;
+        let braking = false;
+        if (il > 0.08) {
+          if (sp00 > 2 && (ix * ski.vx + iz * ski.vz) / sp00 < -0.35) braking = true;   // 朝速度反方向推键 = 刹车
+          ski.vx += ix * SKI_STEER * airK * dt; ski.vz += iz * SKI_STEER * airK * dt;
+        }
+        const fr = (braking ? 2.8 : SKI_FRICTION) * airK;
+        ski.vx *= Math.max(0, 1 - fr * dt); ski.vz *= Math.max(0, 1 - fr * dt);
+        const sp1 = Math.hypot(ski.vx, ski.vz);
+        if (sp1 > SKI_MAX_SPEED) { ski.vx *= SKI_MAX_SPEED / sp1; ski.vz *= SKI_MAX_SPEED / sp1; }
+      }
+    } else if (snowHere && il > 0.08 && P.dashT <= 0 && P.rollT <= 0) {
+      // 踏上雪坡并推动方向键：起步进入滑行（初速 = 步行速度）
+      ski.on = true;
+      ski.vx = ix * S.speed * 0.92; ski.vz = iz * S.speed * 0.92;
+      ski.sprayT = 0; ski.lastTrailX = P.x; ski.lastTrailZ = P.z;
+    }
     if (P.rollT > 0) {
       // 翻滚期间沿翻滚方向高速位移，覆盖普通移动
       P.rollT = Math.max(0, P.rollT - dt);
@@ -5542,7 +5759,7 @@
       P.yaw = Math.atan2(P.rollDX, P.rollDZ);
       P.moveBlend = 1;
       P.rollFxT -= dt;
-      if (P.rollFxT <= 0) { P.rollFxT = 0.05; spawnBurst(P.x, 0.35, P.z, '#cfe8ff', 1, 0.7, 0.28, 0.3, 0.2); }
+      if (P.rollFxT <= 0) { P.rollFxT = 0.05; spawnBurst(P.x, groundH(P.x, P.z) + 0.35, P.z, '#cfe8ff', 1, 0.7, 0.28, 0.3, 0.2); }
     } else if (P.dashT > 0) {
       // 蛮蛙冲撞：沿冲刺方向高速位移，撞飞路径上的怪物（每只只撞一次）
       P.dashT = Math.max(0, P.dashT - dt);
@@ -5562,7 +5779,19 @@
         hitEnemy(e, S.dmg * FROG_DASH_MUL * (crit ? S.critMul : 1), crit, dx || 0.01, dz || 0.01, e.elite ? 1.6 : 5.0);
         spawnBurst(e.x, 0.9, e.z, '#c9f2ff', 5, 3.2, 0.28, 0.4);
       }
-      spawnBurst(P.x, 0.3, P.z, '#c9f2ff', 1, 0.7, 0.26, 0.3, 0.2);
+      spawnBurst(P.x, groundH(P.x, P.z) + 0.3, P.z, '#c9f2ff', 1, 0.7, 0.26, 0.3, 0.2);
+    } else if (ski.on) {
+      // 滑行：按雪面速度位移，身体朝速度方向；雪痕与扬雪粒子见 updateSkiFx
+      P.x += ski.vx * dt; P.z += ski.vz * dt;
+      clampPlayer();
+      const sp = Math.hypot(ski.vx, ski.vz);
+      if (sp > 0.6) {
+        const ty = Math.atan2(ski.vx, ski.vz);
+        const dyaw = ((ty - P.yaw + Math.PI * 3) % (Math.PI * 2)) - Math.PI;
+        P.yaw += dyaw * Math.min(1, dt * 9);
+      }
+      P.walkPhase += dt * (5 + sp * 0.7);
+      updateSkiFx(dt, sp);
     } else if (moving) {
       const wSlow = inWater(P.x, P.z) ? WATER_SLOW : 1;   // 涉水减速
       P.x += ix * S.speed * wSlow * dt;
@@ -5575,10 +5804,10 @@
       P.dustT -= dt;
       if (P.dustT <= 0) {
         P.dustT = 0.16;
-        spawnBurst(P.x - Math.sin(P.yaw) * 0.3, 0.08, P.z - Math.cos(P.yaw) * 0.3, '#d9c2ff', 2, 1.3, 0.4, 0.34, 3.2);
+        spawnBurst(P.x - Math.sin(P.yaw) * 0.3, groundH(P.x, P.z) + 0.08, P.z - Math.cos(P.yaw) * 0.3, snowHere ? '#eef6ff' : '#d9c2ff', 2, 1.3, 0.4, 0.34, 3.2);
       }
     }
-    P.moveBlend += ((moving ? 1 : 0) - P.moveBlend) * Math.min(1, dt * 11);
+    P.moveBlend += (((moving || ski.on) ? 1 : 0) - P.moveBlend) * Math.min(1, dt * 11);
 
     // ----- 跳跃物理（砸地俯冲期间由 updateUlt 接管） -----
     if (!slamBusy) {
@@ -5589,7 +5818,7 @@
         if (P.y <= 0) {
           P.y = 0; P.vy = 0; P.jumpsUsed = 0; P.landK = 1;
           setJumpBtnHot(false);
-          spawnBurst(P.x, 0.1, P.z, '#efe4ff', 5, 1.8, 0.34, 0.3, 2.6);
+          spawnBurst(P.x, groundH(P.x, P.z) + 0.1, P.z, snowHere ? '#eef6ff' : '#efe4ff', 5, 1.8, 0.34, 0.3, 2.6);
           SFX.land();
         }
       }
@@ -5692,6 +5921,11 @@
       const contact = e.r + 0.58;
       if (e.boss) {
         updateBossAI(e, dt, nx, nz, d);
+        continue;
+      }
+      if (e.finalBoss) {
+        e.aggro = true;
+        updateFinalBossAI(e, dt, nx, nz, d, contact);
         continue;
       }
       // 第二关：索敌状态——只有玩家进入怪物攻击范围（≤ 玩家视野）才主动攻击；
@@ -5836,6 +6070,16 @@
       }
     }
 
+    // v1.41 最终 Boss（占位 AI）：无视昼夜与索敌，稳步逼近玩家，伤害走统一接触伤害；技能/阶段后续再加
+    function updateFinalBossAI(e, dt, nx, nz, d, contact) {
+      e.aiT -= dt;
+      if (d > contact) {
+        const step = Math.min(d - contact, e.speed * dt);
+        e.x += nx * step; e.z += nz * step;
+        pushOut(e, e.r * 0.55);
+      }
+    }
+
         function updateBossAI(e, dt, nx, nz, d) {
       e.aiT -= dt;
       if (e.ai === 'chase') {
@@ -5969,7 +6213,7 @@
         if (d2 >= min * min || d2 < 1e-6) continue;
         const d = Math.sqrt(d2), overlap = min - d;
         const ux = dx / d, uz = dz / d;
-        const aw = (a.elite || a.boss) ? 0.3 : 1, bw = (b.elite || b.boss) ? 0.3 : 1, tw = aw + bw;
+        const aw = (a.elite || a.boss || a.finalBoss) ? 0.3 : 1, bw = (b.elite || b.boss || b.finalBoss) ? 0.3 : 1, tw = aw + bw;
         a.x -= ux * overlap * (aw / tw); a.z -= uz * overlap * (aw / tw);
         b.x += ux * overlap * (bw / tw); b.z += uz * overlap * (bw / tw);
       }
@@ -5982,10 +6226,10 @@
         if (e.dead) continue;          // 倒地消散中的怪物不再造成接触伤害
         if (e.frozen > 0) continue;   // 被冻结的怪物无法造成接触伤害
         if (e.neutral && e.agroT <= 0) continue;   // 温顺中立生物未激怒时不接触伤人
-        if (level === 2 && !isNightNow() && !e.neutral) continue;   // 第二关白天敌对怪不接触伤人
+        if (level === 2 && !isNightNow() && !e.neutral && !e.finalBoss) continue;   // 第二关白天敌对怪不接触伤人（最终 Boss 例外）
         if (level === 2 && !e.neutral && !e.aggro) continue;        // 第二关：未索敌 / 未被激怒的精英不造成接触伤害
         // 跳得够高可以越过怪物：普通怪约 0.62 米即可，精英/头目要双击强化跳才能越过
-        if (P.y > ((e.elite || e.boss) ? 1.9 : 0.62)) continue;
+        if (P.y > ((e.elite || e.boss || e.finalBoss) ? 1.9 : 0.62)) continue;
         const dx = P.x - e.x, dz = P.z - e.z, rr = e.r + 0.62;
         if (dx * dx + dz * dz < rr * rr) {
           hurtPlayer(e.dmg, e);
@@ -6076,13 +6320,13 @@
         }
       } else {
         // 小狐狸 / 狐王 / 新怪：左右摇摆跑动；dart 悬浮盘旋；coral 跳跃抬升
-        e.phase += adt * (e.elite ? 4.2 : 5.8);
+        e.phase += adt * (e.finalBoss ? 2.6 : (e.elite ? 4.2 : 5.8));
         const b = Math.abs(Math.sin(e.phase));
         let lift = 0;
         if (e.kind === 'elite_coral' && e.ai === 'hop') {
           e.vy -= GRAVITY * adt; e.hopY = Math.max(0, e.hopY + e.vy * adt); lift = e.hopY;
         }
-        const hover = e.kind === 'dart' ? 1.15 + Math.sin(e.phase * 0.8) * 0.15 : b * 0.16 * e.baseScale;
+        const hover = e.kind === 'dart' ? 1.15 + Math.sin(e.phase * 0.8) * 0.15 : b * (e.finalBoss ? 0.05 : 0.16) * e.baseScale;
         e.group.position.set(e.x, gy + hover + lift, e.z);
         const dashing = e.ai === 'dash';
         const hopWarn = e.ai === 'hopWarn';
@@ -6119,10 +6363,10 @@
             e.group.scale.set(S0 * sx, S0 * sy, S0 * sx);
           }
         }
-        if (e.aura) { const k = 0.9 + Math.sin(worldTime * 4) * 0.12; e.aura.scale.set(2.3 * k, 2.3 * k, 1); }
+        if (e.aura) { const k = 0.9 + Math.sin(worldTime * 4) * 0.12; const az = e.finalBoss ? 5.4 : 2.3; e.aura.scale.set(az * k, az * k, 1); }
         if (e.bar) {
           e.bar.visible = true;
-          e.bar.position.set(e.x, 3.35 + Math.sin(worldTime * 2) * 0.07, e.z);
+          e.bar.position.set(e.x, (e.finalBoss ? 5.35 : 3.35) + Math.sin(worldTime * 2) * 0.07, e.z);
           e.bar.quaternion.copy(camera.quaternion);
           const hpR2 = Math.max(0, e.hp / e.maxHp);
           e.barFill.scale.x = Math.max(0.001, hpR2);
@@ -6336,9 +6580,10 @@
     let ml = P.moveBlend, ph = P.walkPhase;
     if (window.__RUNPOSE__) { ml = window.__RUNPOSE__.blend; ph = window.__RUNPOSE__.phase; }
     const ay = P.y || 0;
+    const gy = groundH(P.x, P.z);
     const s = Math.sin(ph);
     const rolling = P.rollT > 0;
-    playerMesh.position.set(P.x, ay, P.z);
+    playerMesh.position.set(P.x, gy + ay, P.z);
     playerMesh.rotation.y = P.yaw;
     const isBoy = modelId === 'boy';
     // 卡通跑姿：前倾 + 弹跳 + 左右微摆 + 身体轻微扭转
@@ -6382,6 +6627,14 @@
       _SK_RX[2] = -1.15; _SK_RX[3] = -1.15;
       _SK_RZ[2] = -0.3; _SK_RZ[3] = 0.3;
     }
+    if (ski.on && !rolling) {
+      // 滑雪：屈膝下蹲前倾、双臂后张、随速度压低重心
+      const k2 = clamp(Math.hypot(ski.vx, ski.vz) / SKI_MAX_SPEED, 0, 1);
+      _SK_RX[0] = -0.34 - k2 * 0.16; _SK_RX[1] = -0.34 - k2 * 0.16;
+      _SK_RX[2] = 0.46 + k2 * 0.3; _SK_RX[3] = 0.46 + k2 * 0.3;
+      _SK_RZ[2] = -0.5; _SK_RZ[3] = 0.5;
+      playerRoot.rotation.x += 0.14 + k2 * 0.18;
+    }
     const holder = modelHolders[modelId];
     const sk = holder && holder.userData.skin;
     if (sk) poseSkin(sk, _SK_RX, _SK_RZ);
@@ -6409,8 +6662,9 @@
     if (glbMode) { applyGlbPlayerAnim(dt); return; }
     const ml = P.moveBlend, ph = P.walkPhase;
     const ay = P.y || 0;
+    const gy = groundH(P.x, P.z);
     const rolling = P.rollT > 0;
-    playerMesh.position.set(P.x, ay, P.z);
+    playerMesh.position.set(P.x, gy + ay, P.z);
     playerMesh.rotation.y = P.yaw;
     const bob = Math.abs(Math.sin(ph)) * 0.08 * ml + Math.sin(worldTime * 2.2) * 0.018 * (1 - ml);
     playerRoot.position.y = bob;
@@ -6454,6 +6708,14 @@
       legL.rotation.x = -0.85; legR.rotation.x = -0.65;
       armL.rotation.x = -1.15; armR.rotation.x = -1.15;
       armL.rotation.z = azL - 0.3; armR.rotation.z = azR + 0.3;
+    }
+    if (ski.on && !rolling) {
+      // 滑雪姿态：屈膝前倾、双臂后张保持平衡
+      const k2 = clamp(Math.hypot(ski.vx, ski.vz) / SKI_MAX_SPEED, 0, 1);
+      playerRoot.rotation.x += 0.16 + k2 * 0.18;
+      legL.rotation.x = -0.3; legR.rotation.x = -0.3;
+      armL.rotation.x = 0.5 + k2 * 0.3; armR.rotation.x = 0.5 + k2 * 0.3;
+      armL.rotation.z = azL - 0.42; armR.rotation.z = azR + 0.42;
     }
     // 衣摆 / 马尾：走路摆动、跳跃时随速度飘动
     const flop = clamp(-P.vy * 0.055, -0.32, 0.5);
@@ -6526,8 +6788,12 @@
       tx = narrow ? 0 : -2.0 * aspect; ty = narrow ? 1.0 : 1.15; tz = 0.2;   // 宽屏把主角重心放在画面 x≈70%（≥60%），给左侧文字列让位
     } else {
       const s = (aspect < 0.9 ? 1.6 : aspect < 1.3 ? 1.2 : 1) * (state === 'won' || state === 'lost' ? 1.08 : 1);
-      dx = P.x; dy = 6.7 * s; dz = P.z + 10.0 * s;
-      tx = P.x; ty = 1.05 + P.y * 0.28; tz = P.z;
+      // v1.41 跟随地面高度：相机与注视点随雪山抬升；相机所在一侧地形更高时再抬高，避免钻进山体
+      const gy = groundH(P.x, P.z);
+      const camG = level === 2 ? terrainH(P.x, P.z + 10.0 * s) : 0;
+      const cgy = Math.max(gy, camG * 0.92);
+      dx = P.x; dy = 6.7 * s + cgy; dz = P.z + 10.0 * s;
+      tx = P.x; ty = gy + 1.05 + P.y * 0.28; tz = P.z;
     }
     const k = 1 - Math.exp(-dt * (state === 'menu' || state === 'loading' ? 2.8 : 6));
     camPos.x += (dx - camPos.x) * k; camPos.y += (dy - camPos.y) * k; camPos.z += (dz - camPos.z) * k;
@@ -6713,6 +6979,9 @@
     P.rollT = 0; P.rollCd = 0; P.rollDX = 0; P.rollDZ = 0; P.rollFxT = 0;
     P.atkT = 0; P.dashT = 0; P.dashDX = 0; P.dashDZ = 0; P.dashHits = null;
     bossSpawned = false;
+    finalBossSpawned = false;
+    ski.on = false; ski.vx = 0; ski.vz = 0; ski.inSnow = false; ski.sprayT = 0; ski.lastTrailX = 0; ski.lastTrailZ = 0;
+    for (let i = 0; i < skiTrails.length; i++) { skiTrails[i].life = 0; skiTrails[i].mesh.visible = false; }
     setJumpBtnHot(false);
     ult.cd = 0; ult.cdMax = 0; ult.active = 0; ult.spin = 0; ult.slam = null;
     setBoyBlades(false);
@@ -6791,6 +7060,7 @@
     applyBodyScale();
     scatterResources();
     loadEliteModels();   // 第二关精英怪 GLB 后台懒加载（首屏/第一关不下载）
+    loadFinalBossGlbTemplate();   // v1.41 最终 Boss GLB（入夜后苏醒，提前后台备好）
     overlay.classList.add('hidden');
     releaseFocus();
     setState('playing');
@@ -7719,7 +7989,7 @@
     updateCamera(dt);
     updateSky((state === 'playing' || state === 'menu') ? dt : 0);
     updateHud();
-    SFX.bgmSync({ state, night: phaseLabel() === '夜晚', rain: weather.rain > 0.03, bossHere: !!(enemies.find(e => e.boss && !e.dead)) });
+    SFX.bgmSync({ state, night: phaseLabel() === '夜晚', rain: weather.rain > 0.03, bossHere: !!(enemies.find(e => (e.boss || e.finalBoss) && !e.dead)) });
     // 调试预览（仅测试用，正常游玩不受影响）：__PREVIEW__ = {camYaw, dist, camY, lookY, yaw}
     if (window.__PREVIEW__ && playerMesh && camera) {
       const pv = window.__PREVIEW__;
@@ -7817,6 +8087,14 @@
     get viewR() { return playerViewRadius(); },
     openBag, closeBag, eatBag: eatBagItem,
     get isNight() { return isNightNow(); },
+    get ski() { return ski; }, get trailCount() { let n = 0; for (let i = 0; i < skiTrails.length; i++) if (skiTrails[i].life > 0) n++; return n; },
+    get trailMaxLife() { let m = 0; for (let i = 0; i < skiTrails.length; i++) if (skiTrails[i].life > m) m = skiTrails[i].life; return m; },
+    get finalBoss() { return enemies.find(e => e.finalBoss) || null; },
+    get finalBossSpawned() { return finalBossSpawned; },
+    spawnFinalBoss() { const sb = (window.MAP2 && MAP2.ski) || { x: 33, z: -50 }; finalBossSpawned = true; return spawnEnemy('final_boss', null, { x: sb.x, z: sb.z }); },
+    teleport(x, z) { P.x = x; P.z = z; P.y = 0; P.vy = 0; ski.vx = 0; ski.vz = 0; ski.on = false; ski.lastTrailX = x; ski.lastTrailZ = z; },
+    ground(x, z) { return groundH(x, z); },
+    get skiRun() { return (window.MAP2 && window.MAP2.ski) || null; },
     get elapsed() { return elapsed; }, get kills() { return kills; }, get taken() { return taken; },
     start: startGame, menu: backToMenu, pick: pickCard, finish: finishRun, jump: doJump, roll: doRoll, setModel: setPlayerModel, hit: hitEnemy,
     get boss() { return enemies.find(e => e.boss) || null; },
