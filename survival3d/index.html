@@ -344,6 +344,35 @@
   .c-go{flex:none;padding:8px 14px;border-radius:10px;border:none;cursor:pointer;font-weight:800;font-size:13px;color:#2b1c00;background:linear-gradient(180deg,#ffe08a,#ffb93c)}
   .card.crafted .c-go{background:rgba(255,255,255,.12);color:#9fa9c6;cursor:default}
 
+  /* ---------- 背包（第二关） ---------- */
+  .icon-btn[hidden]{display:none}
+  #bagOverlay{align-items:flex-start}   /* 内容高于视口时从顶部开始显示，可正常滚动不裁掉标题 */
+  .bag-status{font-size:13px;color:#c6cce4}
+  .bag-status b{color:#ffd775;margin:0 3px;font-variant-numeric:tabular-nums}
+  #bagOverlay .panel.wide{gap:8px}
+  #bagOverlay h2{font-size:22px}
+  .bag-sec{width:100%;text-align:left;font-size:12px;color:#9fa9c6;letter-spacing:1.2px;margin-top:0}
+  .bag-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;width:100%}
+  .bag-item{display:flex;align-items:center;gap:10px;padding:8px 11px;border-radius:12px;background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.12);text-align:left;color:#eef1fb}
+  .bag-item .bi-ico{font-size:22px;flex:none;line-height:1}
+  .bag-item .bi-main{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
+  .bag-item .bi-name{font-size:14px;font-weight:800;display:flex;align-items:baseline;gap:6px;flex-wrap:wrap}
+  .bag-item .bi-name b{font-size:13px;color:#ffd775;font-variant-numeric:tabular-nums}
+  .bag-item .bi-desc{font-size:11.5px;color:#9fa9c6;line-height:1.5}
+  .bag-item .bi-act{flex:none;padding:7px 13px;border-radius:9px;border:none;cursor:pointer;font-weight:800;font-size:13px;color:#2b1c00;background:linear-gradient(180deg,#ffe08a,#ffb93c)}
+  .bag-item .bi-act:active{transform:scale(.95)}
+  .bag-item .bi-act:disabled{background:rgba(255,255,255,.12);color:#9fa9c6;cursor:default}
+  .bag-item.own{background:rgba(255,200,87,.10);border-color:rgba(255,200,87,.35)}
+  .bag-item.lock{opacity:.42}
+  .pill.warn{border-color:rgba(251,113,133,.55)}
+  .pill.warn b{color:#fb7185}
+  @media (max-width:720px){
+    .bag-grid{grid-template-columns:1fr;gap:8px}
+    .bag-item{padding:8px 10px;gap:8px}
+    .bag-item .bi-desc{font-size:11px;line-height:1.4}
+    #bagOverlay .panel.wide{gap:8px}
+  }
+
   /* ---------- 大招按钮 ---------- */
   .ult-btn{
     width:76px;height:76px;border-radius:50%;padding:0;cursor:pointer;
@@ -535,6 +564,13 @@
           <span class="pill" id="matsPill" hidden>材料<b id="matsText">0</b></span>
         </div>
         <div class="hud-btns">
+          <button class="icon-btn" id="bagBtn" type="button" aria-label="背包（B）" title="背包（B）" hidden>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M6 8h12l1 12H5L6 8z"/>
+              <path d="M9 8V6a3 3 0 0 1 6 0v2"/>
+              <path d="M9 12h6"/>
+            </svg>
+          </button>
           <button class="icon-btn" id="muteBtn" type="button" aria-label="音效开关" title="音效开关">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <path d="M4 9v6h4l5 4V5L8 9H4z"/>
@@ -605,6 +641,18 @@
       <button class="btn ghost" id="craftClose" type="button">离开工作台</button>
     </div>
   </div>
+  <div class="overlay cards hidden" id="bagOverlay">
+    <div class="panel wide">
+      <div class="kicker">背包</div>
+      <h2>随身背包</h2>
+      <div class="bag-status" id="bagStatus"></div>
+      <div class="bag-sec">材料与食物</div>
+      <div class="bag-grid" id="bagGrid"></div>
+      <div class="bag-sec">装备</div>
+      <div class="bag-grid" id="bagEquip"></div>
+      <button class="btn ghost" id="bagClose" type="button">关闭背包（B）</button>
+    </div>
+  </div>
 
   <div class="rotate-hint" id="rotateHint" role="dialog" aria-label="横屏提示">
     <div class="rotate-ico"></div>
@@ -641,7 +689,7 @@
   const BEST_KEY = 'survival3d-best-v1';
   const MUTE_KEY = 'survival3d-mute';
   const MODEL_KEY = 'survival3d-model-v1';
-  const GAME_VER = 'v1.39';          // 发布新版本时改这里：菜单会显示，旧缓存页面也会自动检测更新
+  const GAME_VER = 'v1.40';          // 发布新版本时改这里：菜单会显示，旧缓存页面也会自动检测更新
 
   // 跳跃手感
   const GRAVITY = 26;            // 重力加速度
@@ -801,6 +849,18 @@
     { id: 'boots',  name: '浆果皮靴', tag: '成长', icon: '👢', desc: '移动速度 +10%',            cost: { berry: 4, herb: 2, ore: 0 }, apply() { S.speed *= 1.10; } }
   ];
   const CRAFT_RADIUS = 2.4;   // 走近合成台的交互半径
+  // 第二关背包物品：采集材料 + 生肉（可食用）；数量字段直接引用 P.matBerry/matHerb/matOre/matMeat
+  const BAG_ITEMS = [
+    { id: 'berry', name: '浆果', icon: '🍓', key: 'matBerry', eat: BERRY_FOOD, desc: `野地摘来的浆果。可食用：饱食 +${BERRY_FOOD}；也是合成材料。` },
+    { id: 'herb',  name: '草药', icon: '🌿', key: 'matHerb', desc: '晒干后可入药的草叶。合成材料（草药护符 / 藤木圆盾 / 浆果皮靴）。' },
+    { id: 'ore',   name: '矿石', icon: '🪨', key: 'matOre', desc: '沉甸甸的原矿。合成材料（皮甲背心 / 石战斧 / 藤木圆盾）。' },
+    { id: 'meat',  name: '生肉', icon: '🍖', key: 'matMeat', eat: MEAT_FOOD, desc: `猎获的家禽生肉。可食用：饱食 +${MEAT_FOOD}。` }
+  ];
+  // 第二关怪物索敌（主动攻击）范围：仅当玩家进入范围，怪物才会主动攻击；
+  // 实际生效值再由 playerViewRadius()（当前镜头可见的地面半径）封顶，保证攻击范围不大于玩家视野。
+  const L2_AGGRO_R = { slime: 9, pack: 11, bat: 11, dart: 12, brute: 10, heavy: 10, elite_deer: 10, elite_coral: 10, elite: 10 };
+  const L2_AGGRO_HYST = 1.35;   // 脱战距离倍率（迟滞，避免在边界反复进出战斗）
+  const L2_ELITE_AGRO = 12;     // 精英怪被玩家主动攻击后的反击持续时间（秒）
   // 装备掉落物按标签配色：生存=青盾、攻击=橙斧、成长=绿靴
   const EQUIP_TAG_COLOR = { '生存': 0x5ec6ff, '攻击': 0xff8a5a, '成长': 0x7be08a };
 
@@ -839,6 +899,7 @@
   const toastEl = $('toast');
   const overlay = $('overlay'), cardsOverlay = $('cardsOverlay'), cardsEl = $('cards');
   const craftOverlay = $('craftOverlay'), craftCardsEl = $('craftCards'), craftMatsEl = $('craftMats'), craftBtn = $('craftBtn'), craftClose = $('craftClose');
+  const bagBtn = $('bagBtn'), bagOverlay = $('bagOverlay'), bagGrid = $('bagGrid'), bagEquip = $('bagEquip'), bagStatus = $('bagStatus'), bagClose = $('bagClose');
   const rotateHint = $('rotateHint'), rotateDismiss = $('rotateDismiss');
   const loadingEl = $('loading'), loadText = $('loadText'), retryBtn = $('retryBtn');
 
@@ -895,7 +956,7 @@
   let camShake = 0, vignette = 0, aimX = 0, aimZ = 0;
   let gemCursor = 0, partCursor = 0, lastHitSfx = 0, lastGemSfx = 0;
   let toastTimer = 0, hudCache = {}, rotateDismissed = false, last = 0;
-  let freezeT = 0, freezeFlash = 0, pickupTimer = 12;
+  let freezeT = 0, freezeFlash = 0, pickupTimer = 12, hungerHintT = 0;
   let worldTime = 0;
 
   // 昼夜 / 天气 / 后期插件状态
@@ -912,7 +973,7 @@
     dustT: 0, xp: 0, level: 1, xpNext: 5, pendingLv: 0, bladePhase: 0, lookX: 0, lookY: 0,
     blinkT: 0, blinkNext: 2.5, y: 0, vy: 0, jumpsUsed: 0, jumpPressAt: -9, landK: 0,
     rollT: 0, rollCd: 0, rollDX: 0, rollDZ: 0, rollFxT: 0, mats: 0,
-    hunger: HUNGER_MAX, matBerry: 0, matHerb: 0, matOre: 0, equipped: {},
+    hunger: HUNGER_MAX, matBerry: 0, matHerb: 0, matOre: 0, matMeat: 0, equipped: {},
     atkT: 0, dashT: 0, dashDX: 0, dashDZ: 0, dashHits: null
   };
   const ult = { cd: 0, cdMax: 0, active: 0, spin: 0, slam: null };   // 大招状态：冷却 / 少年双刀剩余秒数 / 少女砸地俯冲
@@ -4073,7 +4134,9 @@
       aura: group.userData.aura || null, bar: null, barFill: null,
       ai: 'chase', aiT: 0, dashX: 0, dashZ: 0, warn: group.userData.warnRing || null, attackAlt: false,
       alert: group.userData.alert || null, shootCd: 1 + Math.random() * 1.5, leapT: 0, vy: 0, hopY: 0,
-      neutral: kind === 'calf' || kind === 'chicken' || kind === 'duck', agroT: 0, wanderA: Math.random() * 6.28, wanderT: Math.random() * 3
+      neutral: kind === 'calf' || kind === 'chicken' || kind === 'duck', agroT: 0, wanderA: Math.random() * 6.28, wanderT: Math.random() * 3,
+      // 第二关索敌状态：aggro=已进入战斗（主动攻击）；aggroT=精英被玩家主动攻击后的反击倒计时；aggroR=索敌范围（会被玩家视野封顶）
+      aggro: false, aggroT: 0, aggroR: L2_AGGRO_R[kind] || 12
     };
     if (elite || boss) {
       e.bar = makeEliteBar(boss ? 0xff2626 : 0xff3030);
@@ -4087,6 +4150,31 @@
   }
 
   function isNightNow() { return dayT >= NIGHT_START && dayT < NIGHT_END; }
+
+  // 当前镜头下「玩家可见地面半径」：从屏幕边缘若干采样点向地面（y=0）投射射线，取最远交点到玩家的距离。
+  // 第二关怪物的主动攻击范围必须以它封顶（攻击范围不大于玩家视野）；0.25s 缓存一次，开销可忽略。
+  const _viewRay = { rc: null, ndc: null, at: -9, r: 18 };
+  function playerViewRadius() {
+    if (!camera || !THREE) return 18;
+    if (worldTime - _viewRay.at < 0.25 && _viewRay.r > 0) return _viewRay.r;
+    if (!_viewRay.rc) { _viewRay.rc = new THREE.Raycaster(); _viewRay.ndc = new THREE.Vector2(); }
+    const rc = _viewRay.rc, ndc = _viewRay.ndc;
+    const pts = [[0, -0.98], [-0.98, -0.9], [0.98, -0.9], [-0.98, -0.3], [0.98, -0.3], [-0.98, 0.35], [0.98, 0.35], [-0.9, 0.95], [0.9, 0.95], [0, 0.95], [0, 0]];
+    let maxR = 12;
+    for (let i = 0; i < pts.length; i++) {
+      ndc.set(pts[i][0], pts[i][1]);
+      rc.setFromCamera(ndc, camera);
+      const o = rc.ray.origin, dir = rc.ray.direction;
+      if (dir.y >= -1e-4) continue;
+      const t = -o.y / dir.y;
+      if (!(t > 0)) continue;
+      const dr = Math.hypot(o.x + dir.x * t - P.x, o.z + dir.z * t - P.z);
+      if (dr > maxR) maxR = dr;
+    }
+    _viewRay.r = clamp(maxR, 12, 34);
+    _viewRay.at = worldTime;
+    return _viewRay.r;
+  }
 
   // 点位是否在可涉水水塘内
   function inWater(x, z) {
@@ -4748,7 +4836,7 @@
   function collectResource(r) {
     r.active = false; r.mesh.visible = false;
     // 按种类累计分类材料：浆果(0) / 草药(1) / 矿石(2)；P.mats 为三类合计（兼容旧计数与 HUD）
-    if (r.kind === 0) { P.matBerry++; P.hunger = Math.min(HUNGER_MAX, P.hunger + BERRY_FOOD); }
+    if (r.kind === 0) P.matBerry++;   // 采到的果实进背包（不再当场吃掉，可在背包里食用 +BERRY_FOOD）
     else if (r.kind === 1) P.matHerb++;
     else P.matOre++;
     P.mats = P.matBerry + P.matHerb + P.matOre;
@@ -4782,7 +4870,7 @@
 
   function collectFood(f) {
     f.active = false; f.mesh.visible = false;
-    P.hunger = Math.min(HUNGER_MAX, P.hunger + MEAT_FOOD);
+    P.matMeat = Math.min(99, (P.matMeat | 0) + 1);   // 生肉进背包，可在背包里食用（+MEAT_FOOD）
     spawnBurst(f.x, 0.6, f.z, '#ff9a8a', 8, 2.4, 0.3, 0.42);
   }
 
@@ -4891,6 +4979,11 @@
     e.hitT = 1;
     if (e.boss) checkBossStage(e);
     if (e.neutral) e.agroT = AGRO_TIME;   // 温顺生物被玩家攻击后激怒，反击一段时间
+    else if (level === 2 && !e.boss) {
+      // 第二关：被玩家主动攻击即进入反击/追击；精英怪（鹿角/珊瑚）只有这里被写 aggroT 才会反击
+      if (e.kind === 'elite_deer' || e.kind === 'elite_coral') e.aggroT = L2_ELITE_AGRO;
+      e.aggro = true;
+    }
     const sp = Math.hypot(vx, vz) || 1;
     const baseKb = (e.elite || e.boss) ? 0.6 : (e.kind === 'brute' ? 1.2 : 2.6);
     const kb = kbPower == null ? baseKb : kbPower;
@@ -5295,6 +5388,14 @@
   function updateHunger(dt) {
     if (level !== 2 || state !== 'playing') return;
     P.hunger = Math.max(0, P.hunger - HUNGER_DRAIN * dt);
+    // 低饱食且背包里有可吃食物：每 12 秒提醒一次（浆果/生肉都在背包里，需要打开背包食用）
+    hungerHintT -= dt;
+    if (P.hunger < 40 && hungerHintT <= 0) {
+      if ((P.matBerry | 0) + (P.matMeat | 0) > 0) {
+        hungerHintT = 12;
+        toast(`肚子饿了 · ${bagHintText()}吃点东西`, true);
+      }
+    }
     if (P.hunger <= 0) {
       P.hp -= STARVE_HP * dt;
       if (P.hp <= 0) { P.hp = 0; finishRun(false); }
@@ -5593,6 +5694,19 @@
         updateBossAI(e, dt, nx, nz, d);
         continue;
       }
+      // 第二关：索敌状态——只有玩家进入怪物攻击范围（≤ 玩家视野）才主动攻击；
+      // 精英怪则必须先被玩家主动攻击（hitEnemy 写入 aggroT）才会反击。
+      if (level === 2 && !e.neutral) {
+        const R = Math.min(e.aggroR || 10, Math.max(6, playerViewRadius() - 1.5));
+        if (e.kind === 'elite_deer' || e.kind === 'elite_coral') {
+          if (e.aggroT > 0) e.aggroT = Math.max(0, e.aggroT - dt);
+          e.aggro = e.aggroT > 0 && d <= R * L2_AGGRO_HYST;
+        } else if (!e.aggro) {
+          if (d <= R) e.aggro = true;
+        } else if (d > R * L2_AGGRO_HYST) {
+          e.aggro = false;
+        }
+      }
       if (e.kind === 'dart') { updateDartAI(e, dt, nx, nz, d, contact); continue; }
       if (e.kind === 'elite_deer' || e.kind === 'elite_coral') { updateEliteMobAI(e, dt, nx, nz, d, contact); continue; }
       const l2Peace = level === 2 && !isNightNow();
@@ -5629,8 +5743,8 @@
           e.z += Math.cos(e.wanderA) * sp * dt;
           pushOut(e, e.r * 0.55);
         }
-      } else if (l2Peace) {
-        // 第二关白天：残留敌对怪停驻慢游荡，不主动追击玩家
+      } else if (l2Peace || (level === 2 && !e.aggro)) {
+        // 第二关白天 / 夜晚未进入索敌范围（玩家在视野外或未靠近）：慢速游荡，不主动追击
         e.wanderT -= dt;
         if (e.wanderT <= 0) { e.wanderA = Math.random() * 6.28; e.wanderT = 3 + Math.random() * 4; }
         const sp = e.speed * 0.3;
@@ -5660,7 +5774,7 @@
 
     // 远程飞行怪：保持中距离盘旋，周期性吐直线弹
     function updateDartAI(e, dt, nx, nz, d, contact) {
-      if (level === 2 && !isNightNow()) { wanderMob(e, dt); return; }
+      if (level === 2 && (!isNightNow() || !e.aggro)) { wanderMob(e, dt); return; }
       const KEEP = 5.5;
       if (d > KEEP + 1.5) { e.x += nx * e.speed * dt; e.z += nz * e.speed * dt; }
       else if (d < KEEP - 1.5) { e.x -= nx * e.speed * 0.8 * dt; e.z -= nz * e.speed * 0.8 * dt; }
@@ -5675,7 +5789,8 @@
 
     // 精英怪状态机：deer 远程追踪弹 + 冲撞；coral 跳跃落地水波 + 冲撞；出手前头顶警示
     function updateEliteMobAI(e, dt, nx, nz, d, contact) {
-      if (level === 2 && !isNightNow()) { setAlert(e, false); wanderMob(e, dt); return; }
+      // 第二关：白天 / 未被玩家主动攻击（aggroT 为 0）/ 玩家跑出范围：只游荡，不施法不冲撞
+      if (level === 2 && (!isNightNow() || !e.aggro)) { setAlert(e, false); e.ai = 'chase'; wanderMob(e, dt); return; }
   e.aiT -= dt;
       const isCoral = e.kind === 'elite_coral';
       const near = contact + 0.2;
@@ -5868,6 +5983,7 @@
         if (e.frozen > 0) continue;   // 被冻结的怪物无法造成接触伤害
         if (e.neutral && e.agroT <= 0) continue;   // 温顺中立生物未激怒时不接触伤人
         if (level === 2 && !isNightNow() && !e.neutral) continue;   // 第二关白天敌对怪不接触伤人
+        if (level === 2 && !e.neutral && !e.aggro) continue;        // 第二关：未索敌 / 未被激怒的精英不造成接触伤害
         // 跳得够高可以越过怪物：普通怪约 0.62 米即可，精英/头目要双击强化跳才能越过
         if (P.y > ((e.elite || e.boss) ? 1.9 : 0.62)) continue;
         const dx = P.x - e.x, dz = P.z - e.z, rr = e.r + 0.62;
@@ -6163,6 +6279,54 @@
     SFX.win();
     toast(`合成成功 · ${r.name}`);
     renderCraft();
+  }
+
+  // ---------- 背包（第二关） ----------
+  function bagHintText() { return IS_TOUCH ? '点右上角背包' : '按 B 打开背包'; }
+  function renderBag() {
+    bagStatus.innerHTML = `生命<b>${Math.ceil(P.hp)}</b>/ ${S.maxHp} · 饱食<b>${Math.ceil(P.hunger)}</b>/ ${HUNGER_MAX}`;
+    bagGrid.innerHTML = BAG_ITEMS.map(it => {
+      const n = P[it.key] | 0, canEat = it.eat && n > 0;
+      return `<div class="bag-item${n > 0 ? '' : ' lock'}"><span class="bi-ico">${it.icon}</span>` +
+        `<span class="bi-main"><span class="bi-name">${it.name}<b>×${n}</b></span><span class="bi-desc">${it.desc}</span></span>` +
+        (it.eat ? `<button class="bi-act" type="button" data-eat="${it.id}" ${canEat ? '' : 'disabled'}>吃</button>` : '') + `</div>`;
+    }).join('');
+    bagEquip.innerHTML = CRAFT_RECIPES.map(r => {
+      const own = !!P.equipped[r.id];
+      return `<div class="bag-item${own ? ' own' : ' lock'}"><span class="bi-ico">${r.icon}</span>` +
+        `<span class="bi-main"><span class="bi-name">${r.name}<b>${own ? '已装备' : '未获得'}</b></span><span class="bi-desc">${r.desc}</span></span></div>`;
+    }).join('');
+  }
+  function openBag() {
+    if (state !== 'playing' || level !== 2) return;
+    joyEnd();
+    for (const k in keys) keys[k] = false;
+    renderBag();
+    bagOverlay.classList.remove('hidden');
+    setState('bag');
+    focusPrimary(bagOverlay);
+    SFX.select();
+  }
+  function closeBag() {
+    if (state !== 'bag') return;
+    bagOverlay.classList.add('hidden');
+    setState('playing');
+    releaseFocus();
+    last = performance.now();
+  }
+  function eatBagItem(id) {
+    if (state !== 'bag') return;
+    const it = BAG_ITEMS.find(x => x.id === id);
+    if (!it || !it.eat) return;
+    const n = P[it.key] | 0;
+    if (n <= 0) return;
+    if (P.hunger >= HUNGER_MAX - 0.5) { toast('已经很饱了，吃不下', true); SFX.die(); return; }
+    P[it.key] = n - 1;
+    P.mats = P.matBerry + P.matHerb + P.matOre;
+    P.hunger = Math.min(HUNGER_MAX, P.hunger + it.eat);
+    toast(`吃下${it.name} · 饱食 +${it.eat}`);
+    SFX.select();
+    renderBag();
   }
 
   // ======================================================================
@@ -6542,7 +6706,7 @@
     P.x = 0; P.z = 0; P.yaw = 0.5; P.hp = S.maxHp; P.hurtCd = 0; P.fireT = 0.25;
     P.walkPhase = 0; P.moveBlend = 0; P.kick = 0; P.dustT = 0;
     P.xp = 0; P.level = 1; P.xpNext = 5; P.pendingLv = 0; P.bladePhase = 0; P.mats = 0;
-    P.hunger = HUNGER_MAX; P.matBerry = 0; P.matHerb = 0; P.matOre = 0; P.equipped = {};
+    P.hunger = HUNGER_MAX; P.matBerry = 0; P.matHerb = 0; P.matOre = 0; P.matMeat = 0; P.equipped = {};
     peaceTimer = 0; nightTimer = 0;
     P.lookX = 0; P.lookY = 0; P.blinkT = 0; P.blinkNext = 2.5;
     P.y = 0; P.vy = 0; P.jumpsUsed = 0; P.jumpPressAt = -9; P.landK = 0;
@@ -6554,6 +6718,7 @@
     setBoyBlades(false);
     freezeT = 0; freezeFlash = 0;
     pickupTimer = 9 + Math.random() * 4;
+    hungerHintT = 0;
     dayT = 0;   // 每局从清晨出发
     weather.rain = 0; weather.target = 0; weather.wet = 0; weather.rolled = false;
     weather.flash = 0; weather.pulseAt = -1; weather.pulseAmt = 0; weather.nextFlash = 7;
@@ -6726,6 +6891,10 @@
       craftBtn.classList.toggle('off', !near);
       craftBtn.disabled = !near;
     } else { craftBtn.hidden = true; }
+    const bagShow = level === 2 && (state === 'playing' || state === 'bag');
+    if (bagShow !== hudCache.bagShow) { bagBtn.hidden = !bagShow; hudCache.bagShow = bagShow; }
+    const hungryWarn = level === 2 && P.hunger < 35;
+    if (hungryWarn !== hudCache.hungryWarn) { hungerPill.classList.toggle('warn', hungryWarn); hudCache.hungryWarn = hungryWarn; }
     const xpW = Math.round(clamp(P.xp / P.xpNext, 0, 1) * 100);
     if (xpW !== hudCache.xp) { xpFill.style.width = xpW + '%'; hudCache.xp = xpW; }
     const xpT = `${Math.floor(P.xp)} / ${P.xpNext}`;
@@ -6861,6 +7030,12 @@
     });
     craftBtn.addEventListener('click', (e) => { e.preventDefault(); openCraft(); craftBtn.blur(); });
     craftClose.addEventListener('click', () => closeCraft());
+    bagBtn.addEventListener('click', (e) => { e.preventDefault(); openBag(); bagBtn.blur(); });
+    bagClose.addEventListener('click', () => closeBag());
+    bagGrid.addEventListener('click', (e) => {
+      const b = e.target.closest('[data-eat]'); if (!b || b.disabled) return;
+      eatBagItem(b.dataset.eat);
+    });
     craftCardsEl.addEventListener('click', (e) => {
       const c = e.target.closest('.card'); if (!c || c.disabled) return;
       craftRecipe(+c.dataset.i);
@@ -6911,8 +7086,13 @@
       keys[c] = true;
       if (e.repeat) return;
       if (c === 'Tab' && trapTab(e)) return;
+      if (c === 'KeyB') {
+        if (state === 'playing') openBag();
+        else if (state === 'bag') closeBag();
+      }
       if (c === 'KeyP' || c === 'Escape') {
-        if (state === 'craft') closeCraft();
+        if (state === 'bag') closeBag();
+        else if (state === 'craft') closeCraft();
         else if (state === 'playing') pauseGame(); else if (state === 'paused') resumeGame();
       } else if (c === 'KeyR') {
         if (state === 'playing' || state === 'paused' || state === 'won' || state === 'lost') { SFX.unlock(); startGame(); }
@@ -7633,6 +7813,9 @@
     get station() { return craftStation; },
     get recipes() { return CRAFT_RECIPES.map(r => ({ id: r.id, name: r.name, tag: r.tag, cost: r.cost, owned: !!P.equipped[r.id], afford: canAfford(r) })); },
     craft: craftRecipe, openCraft, closeCraft,
+    get bag() { return { berry: P.matBerry, herb: P.matHerb, ore: P.matOre, meat: P.matMeat | 0 }; },
+    get viewR() { return playerViewRadius(); },
+    openBag, closeBag, eatBag: eatBagItem,
     get isNight() { return isNightNow(); },
     get elapsed() { return elapsed; }, get kills() { return kills; }, get taken() { return taken; },
     start: startGame, menu: backToMenu, pick: pickCard, finish: finishRun, jump: doJump, roll: doRoll, setModel: setPlayerModel, hit: hitEnemy,
