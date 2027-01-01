@@ -1474,7 +1474,7 @@
       ? (window.__ELITE_L1_ASSETS__ || {}) : (window.__ELITE_MODEL_ASSETS__ || {});
     const b64 = assets[kind];
     if (!b64) return null;
-    try { await loadGLTF(); } catch (e) { return null; }
+    try { await loadGLTF(); } catch (e) { delete elitePending[kind]; return null; }
     if (!eliteLoader) eliteLoader = new THREE.GLTFLoader();
     elitePending[kind] = (async () => {
       try {
@@ -1484,6 +1484,7 @@
         const gltf = await new Promise((resolve, reject) => eliteLoader.parse(buf.buffer, '', resolve, reject));
         prepareEliteModel(kind, gltf.scene);
       } catch (e) { console.warn('Elite 3D model parse failed: ' + kind, e); }
+      if (!eliteHolders[kind]) delete elitePending[kind];   // 失败不锁死，允许下次重试
       return eliteHolders[kind] || null;
     })();
     return elitePending[kind];
@@ -4250,6 +4251,7 @@
     else if (look.fig === 'final') { makeFinalBossFigure(fig); attachFinalBossFigureGlb(g, fig); }
     else makeFoxFigure(fig, kind === 'elite');
     fig.scale.setScalar(look.scale);
+    g.userData.fig = fig;
     g.add(fig);
     g.userData.belly = fig.userData.belly || null;
     // 把内层人形枢轴四肢搬到外层 group，供行走/冲刺/跳跃肢体动画读取
@@ -6524,6 +6526,11 @@
       const punch = 1 + e.hitT * 0.22;
       const S0 = e.baseScale * pop * punch;
       const face = Math.atan2(P.x - e.x, P.z - e.z);
+      if ((e.kind === 'elite_ember' || e.kind === 'elite_gale' || e.kind === 'elite_stone')
+          && !e.group.userData.glbElite) {
+        if (eliteHolders[e.kind] && e.group.userData.fig) attachEliteFigureGlb(e.group, e.group.userData.fig, e.kind);
+        else if (!elitePending[e.kind]) decodeEliteModel(e.kind);
+      }
       const adt = e.frozen > 0 ? 0 : dt;   // 冻结时姿态定格
       if (e.kind === 'slime') {
         // 小胖墩：一蹦一跳
