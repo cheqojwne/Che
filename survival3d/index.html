@@ -1403,10 +1403,11 @@
   function ensureModelAssets() {
     if (window.__MODEL_ASSETS__) return Promise.resolve();
     if (!modelAssetsPromise) {
-      modelAssetsPromise = loadScript('./models3d.js?v=6', 8000)
+      modelAssetsPromise = loadScript('./models3d.js?v=6', 15000)
         .then(() => {})
-        .catch(() => {});
+        .catch(() => { modelAssetsPromise = null; return Promise.reject(new Error('model assets load failed')); });
     }
+    return modelAssetsPromise.catch(() => {});
     return modelAssetsPromise;
   }
   const modelPending = {};
@@ -1460,11 +1461,11 @@
     const key = l1 ? 'l1' : 'l2';
     if (l1 ? window.__ELITE_L1_ASSETS__ : window.__ELITE_MODEL_ASSETS__) return Promise.resolve();
     if (!eliteAssetsPromise[key]) {
-      eliteAssetsPromise[key] = loadScript(l1 ? './models_elite_l1.js?v=1' : './models_elite3d.js?v=3', 12000)
+      eliteAssetsPromise[key] = loadScript(l1 ? './models_elite_l1.js?v=1' : './models_elite3d.js?v=3', 20000)
         .then(() => {})
-        .catch(() => {});
+        .catch(() => { eliteAssetsPromise[key] = null; return Promise.reject(new Error('elite assets load failed')); });
     }
-    return eliteAssetsPromise[key];
+    return eliteAssetsPromise[key].catch(() => {});
   }
   async function decodeEliteModel(kind) {
     if (eliteHolders[kind]) return eliteHolders[kind];
