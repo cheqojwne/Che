@@ -344,6 +344,18 @@
   .c-go{flex:none;padding:8px 14px;border-radius:10px;border:none;cursor:pointer;font-weight:800;font-size:13px;color:#2b1c00;background:linear-gradient(180deg,#ffe08a,#ffb93c)}
   .card.crafted .c-go{background:rgba(255,255,255,.12);color:#9fa9c6;cursor:default}
 
+  /* ---------- v1.43 紫雷持续受伤：血条紫色闪电微震 ---------- */
+  .bar.hp.burning { animation: hpBurnShake .26s steps(2, end) infinite; }
+  .bar.hp.burning i { box-shadow: 0 0 10px rgba(199,125,255,.85), 0 0 22px rgba(180,76,255,.5); }
+  @keyframes hpBurnShake {
+    0% { transform: translate(0, 0); }
+    25% { transform: translate(-1.6px, 1px); }
+    50% { transform: translate(1.4px, -1.2px); }
+    75% { transform: translate(-1px, -1.6px); }
+    100% { transform: translate(1.2px, 1.4px); }
+  }
+  @media (prefers-reduced-motion: reduce) { .bar.hp.burning { animation: none; } }
+
   /* ---------- 背包（第二关） ---------- */
   .icon-btn[hidden]{display:none}
   #bagOverlay{align-items:flex-start}   /* 内容高于视口时从顶部开始显示，可正常滚动不裁掉标题 */
@@ -550,7 +562,7 @@
   <div class="hud" id="hud">
     <div class="hud-top">
       <div class="hp-box">
-        <div class="bar hp"><i id="hpFill"></i></div>
+        <div class="bar hp" id="hpBar"><i id="hpFill"></i></div>
         <span class="hp-text" id="hpText">100 / 100</span>
       </div>
       <div class="hud-right">
@@ -694,7 +706,7 @@
   const BEST_KEY = 'survival3d-best-v1';
   const MUTE_KEY = 'survival3d-mute';
   const MODEL_KEY = 'survival3d-model-v1';
-  const GAME_VER = 'v1.42';          // 发布新版本时改这里：菜单会显示，旧缓存页面也会自动检测更新
+  const GAME_VER = 'v1.43';          // 发布新版本时改这里：菜单会显示，旧缓存页面也会自动检测更新
 
   // 跳跃手感
   const GRAVITY = 26;            // 重力加速度
@@ -738,7 +750,7 @@
   const L2_NIGHT_MAX = 6;          // 夜晚场上敌对怪上限
   const L2_NIGHT_EVERY = [6, 8];   // 夜晚敌对怪刷新间隔区间（秒）
   const AGRO_TIME = 12;             // 中立生物被玩家攻击后反击持续秒数，超时脱战回游荡
-  const L2_RES_COUNT = 26;          // 第二关地图上散布的可采集资源点数量
+  const L2_RES_COUNT = 32;          // 第二关可采集节点数：浆果丛/草药/矿岩/雪松（v1.43 取消地上浆果与石块，改砍树凿矿）
   const RES_XP = 1;                 // 每个采集物折算的经验值
 
   // MC 式饥饿生存（仅第二关生效）：饱食度随时间消耗，归零缓慢掉血；饱食充足时缓慢回血
@@ -854,7 +866,7 @@
     { id: 'vest',   name: '皮甲背心', tag: '生存', icon: '🛡️', desc: '生命上限 +30，并立即回复 30 生命', cost: { berry: 6, herb: 0, ore: 0 }, apply() { equipHpBonus += 30; S.maxHp += 30; heal(30); } },
     { id: 'charm',  name: '草药护符', tag: '生存', icon: '🌿', desc: '每秒回复生命 +1.0',            cost: { berry: 0, herb: 5, ore: 0 }, apply() { S.regen += 1.0; } },
     { id: 'axe',    name: '石战斧',   tag: '攻击', icon: '🪓', desc: '所有攻击伤害 +25%',          cost: { berry: 0, herb: 0, ore: 6 }, apply() { equipDmgMul *= 1.25; S.dmg *= 1.25; } },
-    { id: 'shield', name: '藤木圆盾', tag: '生存', icon: '🪵', desc: '受到伤害减免 15%',          cost: { berry: 0, herb: 3, ore: 4 }, apply() { S.armor = Math.min(0.5, S.armor + 0.15); } },
+    { id: 'shield', name: '藤木圆盾', tag: '生存', icon: '🪵', desc: '受到伤害减免 15%',          cost: { berry: 0, herb: 0, ore: 4, wood: 3 }, apply() { S.armor = Math.min(0.5, S.armor + 0.15); } },
     { id: 'boots',  name: '浆果皮靴', tag: '成长', icon: '👢', desc: '移动速度 +10%',            cost: { berry: 4, herb: 2, ore: 0 }, apply() { S.speed *= 1.10; } }
   ];
   const CRAFT_RADIUS = 2.4;   // 走近合成台的交互半径
@@ -867,9 +879,25 @@
   ];
   // 第二关怪物索敌（主动攻击）范围：仅当玩家进入范围，怪物才会主动攻击；
   // 实际生效值再由 playerViewRadius()（当前镜头可见的地面半径）封顶，保证攻击范围不大于玩家视野。
-  const L2_AGGRO_R = { slime: 9, pack: 11, bat: 11, dart: 12, brute: 10, heavy: 10, elite_deer: 10, elite_coral: 10, elite: 10, final_boss: 20 };
+  // v1.43：识别范围全面缩小——只有主角走进识别范围怪物才追击；精英怪的领地半径 = 该值
+  const L2_AGGRO_R = { slime: 4.6, pack: 5.2, bat: 5.4, dart: 6.0, brute: 5.0, heavy: 5.0, elite_deer: 6.5, elite_coral: 6.5, elite: 6.5, final_boss: 12 };
   const L2_AGGRO_HYST = 1.35;   // 脱战距离倍率（迟滞，避免在边界反复进出战斗）
   const L2_ELITE_AGRO = 12;     // 精英怪被玩家主动攻击后的反击持续时间（秒）
+  const L2_SPEED_MUL = 1.45;    // v1.43：第二关怪物移速加成（识别范围缩小后追击更快）
+  // v1.43 紫色 Boss 紫雷技能
+  const BOLT_N = 14;            // 雷击对象池大小
+  const BOLT_COUNT = 12;        // 一次召唤的落雷数量
+  const BOLT_WARN_T = 0.85;     // 落雷前地面红色预警时长（秒）
+  const BOLT_STRIKE_T = 0.16;   // 闪电束停留显示时长（秒）
+  const BOLT_HIT_R = 1.75;      // 单道落雷的命中半径
+  const BOLT_DMG = 30;          // 雷电直击伤害
+  const BURN_DUR = 5;           // 持续扣血时长（秒）
+  const BURN_DPS = 4;           // 持续扣血速率（5s x 4 = 20 血；不叠加，命中只刷新时长）
+  // v1.43 采集系统
+  const TREE_HP = 3, ROCK_HP = 3;   // 树木/矿岩可承受的平 A 次数
+  const BUSH_REGROW = 30;           // 浆果采完后果簇再生时长（秒）
+  const NODE_RESPAWN = 42;          // 树木/矿岩采空后易地重生时长（秒）
+  const WOOD_YIELD = 2, ORE_YIELD = 2, BERRY_YIELD = 3;  // 单棵树/矿岩/果丛的收获数量
   // v1.41 滑雪（第二关雪山）：踏上雪坡后推动方向键即切入滑行——下坡加速、方向键转向、空格起跳、反向推键刹车
   const SKI_MIN_H = 0.35;        // 山体积雪高度阈值（高于此视为雪坡）
   const SKI_SLOPE_G = 8.8;       // 下坡重力加速度（乘以坡度）
@@ -907,6 +935,7 @@
   const canvas = $('game');
   const hurtFx = $('hurtFx');
   const hpFill = $('hpFill'), hpText = $('hpText');
+  const hpBar = $('hpBar');
   const timeText = $('timeText'), lvlText = $('lvlText'), killText = $('killText');
   const bodyPill = $('bodyPill'), bodyText = $('bodyText');
   const matsPill = $('matsPill'), matsText = $('matsText');
@@ -935,6 +964,7 @@
   let GLOW_TEX;
   const GEO = {}, MAT = {};
   const enemies = [], projs = [], gems = [], parts = [], blades = [], obstacles = [], fadeObjs = [], shocks = [], pickups = [], boyBlades = [], sonicRings = [], enemyOrbs = [], waves = [], resources = [], foods = [], equipmentPicks = [];
+  const bolts = [], harvestDrops = [];   // v1.43：紫雷池 / 砍树凿矿收获物掉落池
   const skiTrails = [];   // v1.41 雪痕池（雪山滑行留下的雪板印，随时间淡出）
   const waterPools = [];   // 第二关可涉水水塘：{ x, z, r }，供家禽就近下水、玩家入水减速判定
   const craftStation = { x: 0, z: 0, active: false };  // 第二关合成台位置与可见性
@@ -1001,8 +1031,9 @@
     dustT: 0, xp: 0, level: 1, xpNext: 5, pendingLv: 0, bladePhase: 0, lookX: 0, lookY: 0,
     blinkT: 0, blinkNext: 2.5, y: 0, vy: 0, jumpsUsed: 0, jumpPressAt: -9, landK: 0,
     rollT: 0, rollCd: 0, rollDX: 0, rollDZ: 0, rollFxT: 0, mats: 0,
-    hunger: HUNGER_MAX, matBerry: 0, matHerb: 0, matOre: 0, matMeat: 0, equipped: {},
-    atkT: 0, dashT: 0, dashDX: 0, dashDZ: 0, dashHits: null
+    hunger: HUNGER_MAX, matBerry: 0, matHerb: 0, matOre: 0, matWood: 0, matMeat: 0, equipped: {},
+    atkT: 0, dashT: 0, dashDX: 0, dashDZ: 0, dashHits: null,
+    pickT: 0, pickRes: null, burnT: 0   // v1.43：采摘动作计时/目标 与 紫雷持续扣血计时
   };
   const ult = { cd: 0, cdMax: 0, active: 0, spin: 0, slam: null };   // 大招状态：冷却 / 少年双刀剩余秒数 / 少女砸地俯冲
   const keys = Object.create(null);
@@ -2238,22 +2269,56 @@
       g.add(mag); g.add(frz); g.visible = false; scene.add(g);
       pickups.push({ active: false, kind: 'magnet', mesh: g, mag, frz, x: 0, z: 0, t: 0, life: 0 });
     }
-    // 第二关采集物池：浆果(红)/草药(绿)/矿石(灰)，白天采集折算经验并累计材料
-    const RES_KINDS = [
-      { geo: GEO.ball,  mat: lam(0xe8564a), s: 0.16, y: 0.16 },
-      { geo: GEO.tuft,  mat: lam(0x6fc45a), s: 1.0,  y: 0.22 },
-      { geo: GEO.pebble,mat: lam(0x9a9aa8), s: 1.1,  y: 0.16 }
-    ];
+    // 第二关采集节点池（v1.43）：0 浆果丛(走近自动采摘) / 1 草药(绿，走近采集) / 2 矿岩(平A凿取) / 3 雪松(平A砍伐)
+    const RES_BUILDERS = [buildBushMesh, null, buildRockMesh, buildTreeMesh];
     for (let i = 0; i < L2_RES_COUNT; i++) {
       const g = new THREE.Group();
-      const kindIdx = i % RES_KINDS.length;
-      const def = RES_KINDS[kindIdx];
-      const core = new THREE.Mesh(def.geo, def.mat);
-      core.scale.setScalar(def.s);
-      const glow = glowSprite(0xfff3c4, 0.9, 0.4);
-      g.add(core); g.add(glow);
+      const kindIdx = i % 4;
+      let core = null, glow = null;
+      if (kindIdx === 1) {
+        core = new THREE.Mesh(GEO.tuft, lam(0x6fc45a));
+        core.scale.setScalar(1.0);
+        glow = glowSprite(0xfff3c4, 0.9, 0.4);
+        g.add(core); g.add(glow);
+      } else {
+        g.add(RES_BUILDERS[kindIdx]());
+      }
       g.visible = false; scene.add(g);
-      resources.push({ active: false, kind: kindIdx, mesh: g, core, glow, x: 0, z: 0, phase: Math.random() * 6.28, baseY: def.y });
+      resources.push({
+        active: false, kind: kindIdx, mesh: g, core, glow, x: 0, z: 0, phase: Math.random() * 6.28,
+        baseY: kindIdx === 1 ? 0.22 : 0,
+        maxHp: kindIdx === 2 ? ROCK_HP : (kindIdx === 3 ? TREE_HP : 0),
+        hp: kindIdx === 2 ? ROCK_HP : (kindIdx === 3 ? TREE_HP : 0),
+        ready: true, respawnT: 0, shakeT: 0, falling: 0
+      });
+    }
+    // v1.43 收获物掉落池：木料 / 石块 / 浆果（三款精致建模，非圆鼓鼓球体）
+    const DROP_KINDS = ['wood', 'ore', 'berry'];
+    for (let i = 0; i < 24; i++) {
+      const kind = DROP_KINDS[i % 3];
+      const mesh = buildDropMesh(kind);
+      mesh.visible = false; scene.add(mesh);
+      harvestDrops.push({ active: false, kind, mesh, x: 0, z: 0, vx: 0, vz: 0, vt: 0, phase: Math.random() * 6.28 });
+    }
+    // v1.43 紫雷池：红色地面预警圈 + 紫色闪电束
+    for (let i = 0; i < BOLT_N; i++) {
+      const g = new THREE.Group();
+      const warn = new THREE.Mesh(
+        new THREE.RingGeometry(0.62, 1.02, 36).rotateX(-Math.PI / 2),
+        bas(0xff3b3b, { transparent: true, opacity: 0.0, depthWrite: false, side: THREE.DoubleSide }));
+      warn.position.y = 0.06; warn.visible = false;
+      const bolt = new THREE.Group();
+      const coreM = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.17, 8.5, 6),
+        bas(0xf3e6ff, { transparent: true, opacity: 0.95, blending: THREE.AdditiveBlending, depthWrite: false }));
+      coreM.position.y = 4.25;
+      const outerM = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.34, 8.5, 6),
+        bas(0xb44cff, { transparent: true, opacity: 0.55, blending: THREE.AdditiveBlending, depthWrite: false }));
+      outerM.position.y = 4.25;
+      const halo = glowSprite(0xc77dff, 3.6, 0.6); halo.position.y = 4.2;
+      bolt.add(coreM); bolt.add(outerM); bolt.add(halo); bolt.visible = false;
+      g.add(warn); g.add(bolt);
+      g.visible = false; scene.add(g);
+      bolts.push({ active: false, mesh: g, warn, bolt, x: 0, z: 0, t: 0, hitDone: false });
     }
     // 少年大招：环绕近战刃（数量随普攻投射数成长，最多 4 枚）
     boyUltG = new THREE.Group();
@@ -3614,6 +3679,7 @@
         playFrogClip('idle', 0, false);
       }
       playerRoot.userData.frogGlb = true;
+      glbMode = true;   // v1.43 修复：GLB 就绪后切到 GLB 动画分支——原来停留 false，骨骼 mixer 永不更新，导致小奶娃没有走路姿势
     }).catch(() => {});
   }
 
@@ -4397,7 +4463,7 @@
     const e = {
       kind, group, x: pos.x, z: pos.z, r: d.r, dmg: d.dmg, xp: d.xp,
       hp: Math.round(d.hp * hpScale), maxHp: Math.round(d.hp * hpScale),
-      speed: d.speed * (0.92 + Math.random() * 0.16),
+      speed: d.speed * ((level === 2 && kind !== 'calf' && kind !== 'chicken' && kind !== 'duck') ? L2_SPEED_MUL : 1) * (0.92 + Math.random() * 0.16),
       phase: Math.random() * 6.28, wob: Math.random() * 6.28,
       hitT: 0, orbCd: 0, dead: false, elite, boss, spawnT: 0, frost, frozen: 0, kbx: 0, kbz: 0,
       baseScale: elite ? 1.9 : 1, belly: group.userData.belly || null,
@@ -4409,7 +4475,9 @@
       alert: group.userData.alert || null, shootCd: 1 + Math.random() * 1.5, leapT: 0, vy: 0, hopY: 0,
       neutral: kind === 'calf' || kind === 'chicken' || kind === 'duck', agroT: 0, wanderA: Math.random() * 6.28, wanderT: Math.random() * 3,
       // 第二关索敌状态：aggro=已进入战斗（主动攻击）；aggroT=精英被玩家主动攻击后的反击倒计时；aggroR=索敌范围（会被玩家视野封顶）
-      aggro: finalBoss, aggroT: 0, aggroR: L2_AGGRO_R[kind] || 12, finalBoss
+      // v1.43：homeX/homeZ+terrR=精英领地（领地半径=识别主角范围），游荡不出领地、追出太远自动脱战回家
+      aggro: finalBoss, aggroT: 0, aggroR: L2_AGGRO_R[kind] || 12, finalBoss,
+      homeX: pos.x, homeZ: pos.z, terrR: (level === 2 && elite) ? (L2_AGGRO_R[kind] || 10) : 0, walking: false
     };
     if (elite || boss || finalBoss) {
       const barCol = boss ? 0xff2626 : (finalBoss ? 0xb44cff
@@ -4485,15 +4553,6 @@
         spawnEnemy(kind);
         if (kind === 'pack') { spawnEnemy('pack'); spawnEnemy('pack'); }  // 群居小怪成组出现
       }
-      // 精英怪夜间陆续登场，场上各限 1
-      eliteTimer -= dt;
-      if (eliteTimer <= 0) {
-        eliteTimer = 12;
-        const hasDeer = enemies.some(q => !q.dead && q.kind === 'elite_deer');
-        const hasCoral = enemies.some(q => !q.dead && q.kind === 'elite_coral');
-        if (!hasDeer && elapsed > 18) { spawnEnemy('elite_deer', 10.5); toast('粉发鹿角精英出现！', true); SFX.elite(); }
-        else if (!hasCoral && elapsed > 40) { spawnEnemy('elite_coral', 10.5); toast('蓝发珊瑚精英出现！', true); SFX.elite(); }
-      }
       // v1.41 最终 Boss：入夜后在雪山之巅苏醒（每局一次；占位刷新，击败后不重生）
       if (!finalBossSpawned && elapsed > FINAL_BOSS_AT && window.MAP2 && MAP2.ski) {
         finalBossSpawned = true;
@@ -4521,6 +4580,15 @@
         }
         spawnEnemy(kind, null, pos);
       }
+    }
+    // v1.43：精英怪白天也刷新（场上各限 1）；领地中立——主角不动手它们就不开战
+    eliteTimer -= dt;
+    if (eliteTimer <= 0) {
+      eliteTimer = 12;
+      const hasDeer = enemies.some(q => !q.dead && q.kind === 'elite_deer');
+      const hasCoral = enemies.some(q => !q.dead && q.kind === 'elite_coral');
+      if (!hasDeer && elapsed > 18) { spawnEnemy('elite_deer', 10.5); toast('粉发鹿角精英 · 领地游荡中（中立，先动手才会反击）', true); SFX.elite(); }
+      else if (!hasCoral && elapsed > 40) { spawnEnemy('elite_coral', 10.5); toast('蓝发珊瑚精英 · 领地游荡中（中立，先动手才会反击）', true); SFX.elite(); }
     }
   }
 
@@ -4770,6 +4838,19 @@
       hitEnemy(e, S.dmg * FROG_MELEE_MUL * (crit ? S.critMul : 1), crit, dx || 0.01, dz || 0.01, e.elite ? 1.2 : 3.2);
       hits++;
       spawnBurst(e.x, 0.9, e.z, crit ? '#fff6c2' : '#bff0c9', crit ? 5 : 3, 2.8, 0.24, 0.34);
+    }
+    // v1.43 砍树 / 凿矿：平 A 命中面朝方向最近的树木或矿岩
+    if (level === 2) {
+      let bestNode = null, bestD = Infinity;
+      for (const r of resources) {
+        if (!r.active || (r.kind !== 2 && r.kind !== 3)) continue;
+        const dx = r.x - P.x, dz = r.z - P.z, d = Math.hypot(dx, dz);
+        if (d > FROG_MELEE_R + 1.1) continue;
+        const fw = (Math.sin(P.yaw) * dx + Math.cos(P.yaw) * dz) / (d || 1);
+        if (fw < 0.45) continue;
+        if (d < bestD) { bestD = d; bestNode = r; }
+      }
+      if (bestNode) hitHarvestNode(bestNode);
     }
     if (hits) camShake = Math.max(camShake, 0.12);
     SFX.slash();
@@ -5105,46 +5186,299 @@
     }
   }
 
-  // 第二关：在大地图上散布可采集资源点（浆果/草药/矿石）
-  function scatterResources() {
-    for (const r of resources) { r.active = false; r.mesh.visible = false; }
-    const R = arenaR - 6;
-    for (const r of resources) {
-      const a = Math.random() * 6.28;
-      const rr = 6 + Math.random() * Math.max(4, R - 6);
-      r.x = Math.sin(a) * rr; r.z = Math.cos(a) * rr;
-      if (window.MAP2 && MAP2.isBlocked) {
-        for (let tr = 0; tr < 14 && (MAP2.isBlocked(r.x, r.z) || (MAP2.mountH && MAP2.mountH(r.x, r.z) > 0.3)); tr++) {
-          const ta2 = Math.random() * 6.28, trr = 6 + Math.random() * Math.max(4, R - 6);
-          r.x = Math.sin(ta2) * trr; r.z = Math.cos(ta2) * trr;
-        }
-      }
-      r.active = true;
-      r.mesh.visible = true;
-      r.mesh.position.set(r.x, r.baseY + terrainH(r.x, r.z), r.z);
+  // v1.43 采集节点建模：雪松（树干+双层雪冠） / 矿岩（多面岩体+冰蓝晶体） / 浆果丛（灌木+红果簇）——均非圆鼓鼓球体
+  function buildTreeMesh() {
+    const g = new THREE.Group();
+    const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.13, 0.2, 1.15, 8), lam(0x7a4f2e));
+    trunk.position.y = 0.55; trunk.castShadow = true;
+    g.add(trunk);
+    const leafM = lam(0x2e6b46), snowM = lam(0xeaf4ff);
+    for (let i = 0; i < 3; i++) {
+      const r0 = 0.86 - i * 0.24, h = 0.62 - i * 0.1;
+      const cone = new THREE.Mesh(new THREE.ConeGeometry(r0, h, 9), leafM);
+      cone.position.y = 1.0 + i * 0.5; cone.castShadow = true;
+      g.add(cone);
+      const cap = new THREE.Mesh(new THREE.ConeGeometry(r0 * 0.62, h * 0.5, 9), snowM);
+      cap.position.y = 1.0 + i * 0.5 + h * 0.42;
+      g.add(cap);
     }
+    g.userData.body = trunk;
+    return g;
+  }
+  function buildRockMesh() {
+    const g = new THREE.Group();
+    const body = new THREE.Mesh(new THREE.DodecahedronGeometry(0.62, 0), lam(0x8f93a3));
+    body.scale.set(1.2, 0.78, 1.05); body.position.y = 0.42; body.castShadow = true;
+    g.add(body);
+    const cap = new THREE.Mesh(new THREE.DodecahedronGeometry(0.4, 0), lam(0xeaf4ff));
+    cap.scale.set(1.15, 0.5, 1.0); cap.position.set(0.08, 0.72, 0.02);
+    g.add(cap);
+    const veinM = lam(0xaee6ff);
+    for (let i = 0; i < 4; i++) {
+      const sh = new THREE.Mesh(new THREE.TetrahedronGeometry(0.14 + Math.random() * 0.08, 0), veinM);
+      const a = i * 1.7 + 0.4;
+      sh.position.set(Math.sin(a) * 0.5, 0.28 + Math.random() * 0.24, Math.cos(a) * 0.42);
+      sh.rotation.set(Math.random() * 3, Math.random() * 3, Math.random() * 3);
+      g.add(sh);
+    }
+    g.userData.body = body;
+    return g;
+  }
+  function buildBushMesh() {
+    const g = new THREE.Group();
+    const bushM = lam(0x3f7d4e);
+    for (let i = 0; i < 3; i++) {
+      const cl = new THREE.Mesh(new THREE.IcosahedronGeometry(0.3 - i * 0.04, 0), bushM);
+      cl.position.set((i - 1) * 0.28, 0.22 + (i % 2) * 0.12, (i % 2 ? 0.14 : -0.12));
+      cl.castShadow = true;
+      g.add(cl);
+    }
+    const berries = new THREE.Group();
+    const bGeo = new THREE.SphereGeometry(0.062, 10, 8), bMat = lam(0xe8463c);
+    const spots = [[-0.3, 0.34, 0.1], [0.05, 0.42, -0.16], [0.32, 0.3, 0.12], [0.12, 0.26, 0.2], [-0.12, 0.44, 0.05], [0.38, 0.4, -0.06]];
+    for (const sp of spots) {
+      const b = new THREE.Mesh(bGeo, bMat);
+      b.position.set(sp[0], sp[1], sp[2]);
+      berries.add(b);
+    }
+    g.add(berries);
+    g.userData.berries = berries;
+    return g;
+  }
+  // v1.43 收获物建模：木料（圆木段+浅色年轮端面） / 石块（多面碎石+晶体） / 浆果（四颗果簇+双叶）
+  function buildDropMesh(kind) {
+    const g = new THREE.Group();
+    if (kind === 'wood') {
+      const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.13, 0.5, 10), lam(0x8a5a33));
+      trunk.rotation.z = Math.PI / 2;
+      const capGeo = new THREE.CylinderGeometry(0.105, 0.105, 0.035, 10);
+      const cap1 = new THREE.Mesh(capGeo, lam(0xdcb27c)); cap1.rotation.z = Math.PI / 2; cap1.position.x = 0.25;
+      const cap2 = new THREE.Mesh(capGeo, lam(0xdcb27c)); cap2.rotation.z = Math.PI / 2; cap2.position.x = -0.25;
+      g.add(trunk); g.add(cap1); g.add(cap2);
+    } else if (kind === 'ore') {
+      const body = new THREE.Mesh(new THREE.DodecahedronGeometry(0.16, 0), lam(0x9aa0b2));
+      body.scale.set(1.2, 0.85, 1.0); body.rotation.set(0.3, 0.5, 0.15);
+      const shard = new THREE.Mesh(new THREE.TetrahedronGeometry(0.085, 0), lam(0xbfe8ff));
+      shard.position.set(0.1, 0.09, 0.03); shard.rotation.set(0.5, 1.2, 0.3);
+      g.add(body); g.add(shard);
+    } else {
+      const bGeo = new THREE.SphereGeometry(0.058, 10, 8), bMat = lam(0xe8463c);
+      const spots = [[0, 0.05, 0], [0.07, 0.02, 0.03], [-0.06, 0.04, 0.04], [0.02, 0.08, -0.04]];
+      for (const sp of spots) { const b = new THREE.Mesh(bGeo, bMat); b.position.set(sp[0], sp[1], sp[2]); g.add(b); }
+      const leafGeo = new THREE.ConeGeometry(0.05, 0.14, 5);
+      const l1 = new THREE.Mesh(leafGeo, lam(0x5fae52)); l1.position.set(0.05, 0.14, 0.01); l1.rotation.z = 0.9;
+      const l2 = new THREE.Mesh(leafGeo, lam(0x4c9a44)); l2.position.set(-0.04, 0.13, 0.03); l2.rotation.z = -0.8;
+      g.add(l1); g.add(l2);
+    }
+    return g;
   }
 
+  // 第二关：在大地图上散布可采集节点（浆果丛/草药/矿岩/雪松）
+  function scatterResources() {
+    for (const r of resources) { r.active = false; r.mesh.visible = false; r.respawnT = 0; }
+    for (const r of resources) relocateResource(r);
+  }
+  // v1.43：为单个采集节点挑一个合法点位并复位（树木/矿岩不落水塘；果丛满果复活）
+  function relocateResource(r) {
+    const R = arenaR - 6;
+    for (let tr = 0; tr < 20; tr++) {
+      const a = Math.random() * 6.28;
+      const rr = 6 + Math.random() * Math.max(4, R - 6);
+      const nx = Math.sin(a) * rr, nz = Math.cos(a) * rr;
+      if (window.MAP2 && MAP2.isBlocked && (MAP2.isBlocked(nx, nz) || (MAP2.mountH && MAP2.mountH(nx, nz) > 0.3))) continue;
+      if ((r.kind === 2 || r.kind === 3) && inWater(nx, nz)) continue;
+      r.x = nx; r.z = nz; break;
+    }
+    r.active = true;
+    r.mesh.visible = true;
+    r.falling = 0;
+    r.mesh.rotation.set(0, Math.random() * 6.28, 0);
+    r.mesh.scale.setScalar(1);
+    r.mesh.position.set(r.x, r.baseY + terrainH(r.x, r.z), r.z);
+    if (r.kind === 0) { r.ready = true; if (r.mesh.userData.berries) r.mesh.userData.berries.visible = true; }
+    if (r.kind === 2 || r.kind === 3) { r.hp = r.maxHp; r.shakeT = 0; }
+  }
+
+  // v1.43：草药仍走近直接采集；浆果丛走近自动触发采摘动作；树木/矿岩需对它平 A 砍伐/凿取
   function collectResource(r) {
+    if (r.kind !== 1) return;   // 浆果丛走 collectBush；矿岩/树木走平 A 采集（hitHarvestNode）
     r.active = false; r.mesh.visible = false;
-    // 按种类累计分类材料：浆果(0) / 草药(1) / 矿石(2)；P.mats 为三类合计（兼容旧计数与 HUD）
-    if (r.kind === 0) P.matBerry++;   // 采到的果实进背包（不再当场吃掉，可在背包里食用 +BERRY_FOOD）
-    else if (r.kind === 1) P.matHerb++;
-    else P.matOre++;
-    P.mats = P.matBerry + P.matHerb + P.matOre;
-    gainXp(RES_XP);                             // 折算经验喂体型成长
-    const col = r.kind === 0 ? '#ff7a6b' : (r.kind === 1 ? '#8fe87a' : '#c2c2d0');
-    spawnBurst(r.x, terrainH(r.x, r.z) + 0.7, r.z, col, 8, 2.6, 0.3, 0.45);
+    r.respawnT = 38 + Math.random() * 14;   // 草药易地重生
+    P.matHerb++;
+    P.mats = P.matBerry + P.matHerb + P.matOre + P.matWood;
+    gainXp(RES_XP);
+    spawnBurst(r.x, terrainH(r.x, r.z) + 0.7, r.z, '#8fe87a', 8, 2.6, 0.3, 0.45);
+  }
+  // 浆果丛采摘结算：蹲身采摘动作结束后调用；果簇入包，果丛进入再生
+  function collectBush(r) {
+    r.ready = false;
+    if (r.mesh.userData.berries) r.mesh.userData.berries.visible = false;
+    r.respawnT = BUSH_REGROW;
+    P.matBerry += BERRY_YIELD;
+    P.mats = P.matBerry + P.matHerb + P.matOre + P.matWood;
+    gainXp(RES_XP);
+    spawnBurst(r.x, terrainH(r.x, r.z) + 0.6, r.z, '#ff7a6b', 10, 2.8, 0.32, 0.46);
+    SFX.select();
+    toast('采到浆果 x' + BERRY_YIELD);
+  }
+  // 平 A 命中树木/矿岩：扣耐久、摇晃掉屑；凿空后倒下/崩解并掉落收获物
+  function hitHarvestNode(r) {
+    r.hp--;
+    r.shakeT = 1;
+    const hy = terrainH(r.x, r.z) + (r.kind === 3 ? 1.0 : 0.5);
+    spawnBurst(r.x, hy, r.z, r.kind === 3 ? '#a8754b' : '#cfd4e0', 6, 2.4, 0.26, 0.4);
+    SFX.slash();
+    camShake = Math.max(camShake, 0.1);
+    if (r.hp <= 0) {
+      r.active = false;
+      r.respawnT = NODE_RESPAWN;
+      r.falling = 0.4;
+      spawnBurst(r.x, hy, r.z, r.kind === 3 ? '#7fbf6a' : '#b9c2d8', 14, 3.6, 0.4, 0.6);
+      spawnHarvestDrops(r.kind === 3 ? 'wood' : 'ore', r.x, r.z, r.kind === 3 ? WOOD_YIELD : ORE_YIELD);
+    }
+  }
+  function spawnHarvestDrops(kind, x, z, n) {
+    for (let i = 0; i < n; i++) {
+      const d = harvestDrops.find(q => !q.active);
+      if (!d) break;
+      d.active = true; d.kind = kind;
+      const a = Math.random() * 6.28, sp = 1.2 + Math.random() * 1.4;
+      d.vx = Math.cos(a) * sp; d.vz = Math.sin(a) * sp; d.vt = 0.34;
+      d.x = x; d.z = z;
+      d.mesh.visible = true;
+      d.mesh.rotation.set(0, Math.random() * 6.28, 0);
+      d.mesh.position.set(x, 0.65, z);
+    }
+  }
+  function collectHarvestDrop(d) {
+    d.active = false; d.mesh.visible = false;
+    if (d.kind === 'wood') P.matWood++;
+    else if (d.kind === 'ore') P.matOre++;
+    else P.matBerry++;
+    P.mats = P.matBerry + P.matHerb + P.matOre + P.matWood;
+    const col = d.kind === 'wood' ? '#d8b078' : (d.kind === 'ore' ? '#c2c8d8' : '#ff7a6b');
+    spawnBurst(d.x, terrainH(d.x, d.z) + 0.5, d.z, col, 7, 2.2, 0.28, 0.4);
+    SFX.select();
+  }
+  function updateHarvestDrops(dt) {
+    for (const d of harvestDrops) {
+      if (!d.active) continue;
+      d.phase += dt;
+      const gy2 = terrainH(d.x, d.z);
+      if (d.vt > 0) {
+        d.vt -= dt;
+        d.x += d.vx * dt; d.z += d.vz * dt;
+        d.mesh.position.set(d.x, Math.max(0.18, d.mesh.position.y - 2.4 * dt), d.z);
+        if (d.vt <= 0) d.mesh.position.y = gy2 + 0.16;
+      } else {
+        d.mesh.position.y = gy2 + 0.16 + Math.sin(d.phase * 2.4) * 0.02;
+        d.mesh.rotation.y += dt * 0.8;
+        const dx = P.x - d.x, dz = P.z - d.z;
+        if (dx * dx + dz * dz < 1.15 * 1.15) collectHarvestDrop(d);
+      }
+    }
+  }
+  // v1.43 紫雷：召唤一轮随机落雷 → 红色预警圈 → 落雷结算（直击 30 + 刷新持续扣血）
+  function castBoltVolley(e) {
+    for (let i = 0; i < BOLT_COUNT; i++) {
+      const a = Math.random() * 6.28;
+      const rr = 1.2 + Math.random() * 5.6;
+      scheduleBolt(P.x + Math.sin(a) * rr, P.z + Math.cos(a) * rr, i * 0.26 + Math.random() * 0.18);
+    }
+    camShake = Math.max(camShake, 0.3);
+  }
+  function scheduleBolt(x, z, delay) {
+    const b = bolts.find(q => !q.active);
+    if (!b) return;
+    b.active = true; b.x = x; b.z = z; b.t = BOLT_WARN_T + delay; b.hitDone = false;
+    b.mesh.visible = true;
+    b.mesh.position.set(x, 0, z);
+    b.bolt.visible = false;
+    b.warn.visible = true;
+    b.warn.material.opacity = 0;
+  }
+  function updateBolts(dt) {
+    if (level !== 2) return;
+    for (const b of bolts) {
+      if (!b.active) continue;
+      b.t -= dt;
+      if (b.t > BOLT_STRIKE_T) {
+        // 预警阶段：红圈闪烁收缩
+        const k = clamp((b.t - BOLT_STRIKE_T) / BOLT_WARN_T, 0, 1);
+        b.warn.visible = true;
+        b.warn.material.opacity = 0.3 + Math.sin(worldTime * 22) * 0.15;
+        b.warn.scale.setScalar(0.75 + k * 0.5);
+      } else if (b.t > 0) {
+        if (!b.hitDone) {
+          b.hitDone = true;
+          b.warn.visible = false;
+          b.bolt.visible = true;
+          spawnBurst(b.x, 0.25, b.z, '#d9a6ff', 12, 3.6, 0.34, 0.6);
+          spawnBurst(b.x, 1.2, b.z, '#f3e6ff', 8, 2.6, 0.26, 0.5);
+          camShake = Math.max(camShake, 0.32);
+          if (Math.random() < 0.6) SFX.slam();
+          const pd = Math.hypot(P.x - b.x, P.z - b.z);
+          if (pd < BOLT_HIT_R && P.y < 1.3 && P.rollT <= 0 && state === 'playing') lightningHit();
+        }
+      } else {
+        b.active = false;
+        b.mesh.visible = false;
+        b.bolt.visible = false;
+        b.warn.visible = false;
+      }
+    }
+  }
+  // 雷击结算：直击 -30；并刷新「持续扣血」标记（5 秒共 20 血；不叠加，只刷新时长）
+  function lightningHit() {
+    P.hp -= BOLT_DMG * (1 - S.armor);
+    P.burnT = BURN_DUR;
+    camShake = Math.max(camShake, 0.5);
+    vignette = 1;
+    SFX.hurt();
+    if (P.hp <= 0) { P.hp = 0; finishRun(false); }
   }
 
   function updateResources(dt) {
+    // v1.43 采摘动作推进：蹲身 0.5s 后结算（中途走开也照常结算；目标果丛失效则落空）
+    if (P.pickT > 0) {
+      P.pickT -= dt;
+      if (P.pickT <= 0) {
+        const rr = P.pickRes; P.pickRes = null;
+        if (rr && rr.active && rr.ready) collectBush(rr);
+      }
+    }
     for (const r of resources) {
-      if (!r.active) continue;
-      r.phase += dt;
-      r.mesh.position.y = r.baseY + terrainH(r.x, r.z) + Math.sin(r.phase * 2.2) * 0.08;
-      r.mesh.rotation.y += dt * 1.4;
+      if (!r.active) {
+        if (r.falling > 0) {
+          // 树倒 / 岩崩收尾动画
+          r.falling -= dt;
+          const k = 1 - Math.max(0, r.falling) / 0.4;
+          if (r.kind === 3) r.mesh.rotation.z = k * 1.3;
+          else r.mesh.position.y = r.baseY + terrainH(r.x, r.z) - k * 0.9;
+          if (r.falling <= 0) r.mesh.visible = false;
+        } else if (r.respawnT > 0) {
+          r.respawnT -= dt;
+          if (r.respawnT <= 0) relocateResource(r);
+        }
+        continue;
+      }
+      if (r.shakeT > 0) {
+        r.shakeT = Math.max(0, r.shakeT - dt * 3);
+        r.mesh.rotation.z = Math.sin(worldTime * 42) * 0.05 * r.shakeT;
+        if (r.shakeT <= 0 && r.active) r.mesh.rotation.z = 0;
+      }
       const dx = P.x - r.x, dz = P.z - r.z;
-      if (dx * dx + dz * dz < 1.3 * 1.3) collectResource(r);
+      if (r.kind === 1) {
+        r.phase += dt;
+        r.mesh.position.y = r.baseY + terrainH(r.x, r.z) + Math.sin(r.phase * 2.2) * 0.08;
+        r.mesh.rotation.y += dt * 1.4;
+        if (dx * dx + dz * dz < 1.3 * 1.3) collectResource(r);
+      } else if (r.kind === 0) {
+        // 浆果丛：走近自动触发采摘动作（蹲身 0.5s → 果簇入包，果丛再生）
+        if (r.ready && P.pickT <= 0 && dx * dx + dz * dz < 1.45 * 1.45) {
+          P.pickT = 0.5; P.pickRes = r;
+        }
+      }
     }
   }
 
@@ -5279,8 +5613,8 @@
       } else e.agroT = AGRO_TIME;
     }
     else if (level === 2 && !e.boss) {
-      // 第二关：被玩家主动攻击即进入反击/追击；精英怪（鹿角/珊瑚）只有这里被写 aggroT 才会反击
-      if (e.kind === 'elite_deer' || e.kind === 'elite_coral') e.aggroT = L2_ELITE_AGRO;
+      // 第二关：被玩家主动攻击即进入反击窗（v1.43：普通怪同样写入 aggroT——被打后即使超出识别范围也会追击一段时间）
+      e.aggroT = L2_ELITE_AGRO;
       e.aggro = true;
     }
     const sp = Math.hypot(vx, vz) || 1;
@@ -5761,6 +6095,13 @@
   function updateHunger(dt) {
     if (level !== 2 || state !== 'playing') return;
     P.hunger = Math.max(0, P.hunger - HUNGER_DRAIN * dt);
+    // v1.43 紫雷持续扣血：不叠加（命中只刷新时长）；血条紫色微震由 updateHud 标记
+    if (P.burnT > 0) {
+      P.burnT -= dt;
+      P.hp -= BURN_DPS * dt;
+      if (Math.random() < dt * 6) spawnBurst(P.x, 0.9, P.z, '#c77dff', 2, 1.6, 0.3, 0.35);
+      if (P.hp <= 0) { P.hp = 0; finishRun(false); }
+    }
     // 低饱食且背包里有可吃食物：每 12 秒提醒一次（浆果/生肉都在背包里，需要打开背包食用）
     hungerHintT -= dt;
     if (P.hunger < 40 && hungerHintT <= 0) {
@@ -6081,6 +6422,10 @@
     updateResources(dt);
     if (state !== 'playing') return;
 
+    updateHarvestDrops(dt);
+    updateBolts(dt);
+    if (state !== 'playing') return;
+
     updateFoods(dt);
     if (state !== 'playing') return;
 
@@ -6137,9 +6482,15 @@
       // 精英怪则必须先被玩家主动攻击（hitEnemy 写入 aggroT）才会反击。
       if (level === 2 && !e.neutral) {
         const R = Math.min(e.aggroR || 10, Math.max(6, playerViewRadius() - 1.5));
-        if (e.kind === 'elite_deer' || e.kind === 'elite_coral') {
-          if (e.aggroT > 0) e.aggroT = Math.max(0, e.aggroT - dt);
-          e.aggro = e.aggroT > 0 && d <= R * L2_AGGRO_HYST;
+        // v1.43：aggroT>0（被玩家打过）→ 反击窗内持续追击（精英追出领地太远自动脱战）；
+        // 精英领地中立：主动走进识别/领地范围也不开战，只有被打才反击；
+        // 普通怪只有主角走进识别范围才主动索敌；脱战迟滞照旧
+        if (e.aggroT > 0) {
+          e.aggroT = Math.max(0, e.aggroT - dt);
+          if (e.terrR > 0 && Math.hypot(e.x - e.homeX, e.z - e.homeZ) > e.terrR * 2.2) e.aggroT = 0;
+          e.aggro = e.aggroT > 0;
+        } else if (e.kind === 'elite_deer' || e.kind === 'elite_coral') {
+          e.aggro = false;
         } else if (!e.aggro) {
           if (d <= R) e.aggro = true;
         } else if (d > R * L2_AGGRO_HYST) {
@@ -6190,6 +6541,11 @@
         // 第二关白天 / 夜晚未进入索敌范围（玩家在视野外或未靠近）：慢速游荡，不主动追击
         e.wanderT -= dt;
         if (e.wanderT <= 0) { e.wanderA = Math.random() * 6.28; e.wanderT = 3 + Math.random() * 4; }
+        // v1.43 领地守卫：精英怪游荡不出自己的领地（领地半径 = 识别主角范围）
+        if (e.terrR > 0) {
+          const hx = e.x - e.homeX, hz = e.z - e.homeZ, hd = Math.hypot(hx, hz);
+          if (hd > e.terrR * 0.92) e.wanderA = Math.atan2(-hx, -hz);
+        }
         const sp = e.speed * 0.3;
         e.x += Math.sin(e.wanderA) * sp * dt;
         e.z += Math.cos(e.wanderA) * sp * dt;
@@ -6319,8 +6675,8 @@
 
     // 精英怪状态机：deer 远程追踪弹 + 冲撞；coral 跳跃落地水波 + 冲撞；出手前头顶警示
     function updateEliteMobAI(e, dt, nx, nz, d, contact) {
-      // 第二关：白天 / 未被玩家主动攻击（aggroT 为 0）/ 玩家跑出范围：只游荡，不施法不冲撞
-      if (level === 2 && (!isNightNow() || !e.aggro)) { setAlert(e, false); e.ai = 'chase'; wanderMob(e, dt); return; }
+      // v1.43：未被玩家主动攻击（aggroT 为 0）时只游荡，不施法不冲撞——白天/夜晚均领地中立
+      if (level === 2 && !e.aggro) { setAlert(e, false); e.ai = 'chase'; wanderMob(e, dt); return; }
   e.aiT -= dt;
       const isCoral = e.kind === 'elite_coral';
       const near = contact + 0.2;
@@ -6366,14 +6722,27 @@
       }
     }
 
-    // v1.41 最终 Boss（占位 AI）：无视昼夜与索敌，稳步逼近玩家，伤害走统一接触伤害；技能/阶段后续再加
+    // v1.43 最终 Boss：稳步逼近（走路姿势见视觉层）；周期性召唤紫色雷电——
+    // 多道落雷随机落在主角周围，落雷前地面出现红色预警圈；命中 -30 血并附加「不叠加」的持续扣血（5 秒共 20 血）
     function updateFinalBossAI(e, dt, nx, nz, d, contact) {
       e.aiT -= dt;
+      e.castCd = Math.max(0, (e.castCd === undefined ? 5.5 : e.castCd) - dt);
+      if (e.ai === 'cast') {
+        e.walking = false;
+        if (e.aiT <= 0) { castBoltVolley(e); e.ai = 'recover2'; e.aiT = 1.0; }
+        return;
+      }
+      if (e.ai === 'recover2') {
+        if (e.aiT <= 0) { e.ai = 'chase'; e.castCd = 8.5 + Math.random() * 3.5; }
+        return;
+      }
+      e.walking = d > contact + 0.05;
       if (d > contact) {
         const step = Math.min(d - contact, e.speed * dt);
         e.x += nx * step; e.z += nz * step;
         pushOut(e, e.r * 0.55);
       }
+      if (e.castCd <= 0 && d < 17) { e.ai = 'cast'; e.aiT = 1.15; SFX.deerCast(); }
     }
 
         function updateBossAI(e, dt, nx, nz, d) {
@@ -6522,7 +6891,7 @@
         if (e.dead) continue;          // 倒地消散中的怪物不再造成接触伤害
         if (e.frozen > 0) continue;   // 被冻结的怪物无法造成接触伤害
         if (e.neutral && e.agroT <= 0) continue;   // 温顺中立生物未激怒时不接触伤人
-        if (level === 2 && !isNightNow() && !e.neutral && !e.finalBoss) continue;   // 第二关白天敌对怪不接触伤人（最终 Boss 例外）
+        if (level === 2 && !isNightNow() && !e.neutral && !e.finalBoss && !(e.elite && e.aggro)) continue;   // 第二关白天敌对怪不接触伤人（最终 Boss 例外；v1.43 精英被动手反击时除外）
         if (level === 2 && !e.neutral && !e.aggro) continue;        // 第二关：未索敌 / 未被激怒的精英不造成接触伤害
         // 跳得够高可以越过怪物：普通怪约 0.62 米即可，精英/头目要双击强化跳才能越过
         if (P.y > ((e.elite || e.boss || e.finalBoss) ? 1.9 : 0.62) + (e.flyCur || 0) * 0.55) continue;
@@ -6618,6 +6987,28 @@
           const hpR = Math.max(0, e.hp / e.maxHp);
           e.barFill.scale.x = Math.max(0.001, hpR);
           e.barFill.material.color.setHex(hpR > 0.55 ? 0xff3b30 : hpR > 0.25 ? 0xff2020 : 0xff1010);
+        }
+      } else if (e.finalBoss) {
+        // v1.43 紫色 Boss 走路姿势：混元 GLB 无骨骼动画 → 程序化沉重迈步（起伏+左右摇摆+前倾），施法时抬身上浮蓄力
+        e.phase += adt * 3.3;
+        const b = Math.abs(Math.sin(e.phase));
+        const walking = !!e.walking;
+        const casting = e.ai === 'cast';
+        const bob = casting ? 0.03 : (walking ? b * 0.16 : Math.sin(worldTime * 1.7) * 0.03);
+        e.group.position.set(e.x, gy + bob, e.z);
+        const pitch = casting ? -0.14 : (walking ? 0.09 : 0.02);
+        e.group.rotation.set(pitch, face, walking ? Math.sin(e.phase) * 0.075 : Math.sin(worldTime * 1.3) * 0.02);
+        const pulse = casting ? 1 + Math.sin(worldTime * 15) * 0.045 : 1 + Math.sin(e.phase * 1.2) * 0.02;
+        e.group.scale.setScalar(S0 * pulse);
+        if (casting && Math.random() < adt * 22) spawnBurst(e.x + (Math.random() - 0.5) * 2.4, 4.6 + Math.random() * 0.8, e.z + (Math.random() - 0.5) * 2.4, '#c77dff', 2, 1.8, 0.3, 0.4);
+        if (e.aura) { const k = 0.9 + Math.sin(worldTime * 4) * 0.12; e.aura.scale.set(5.4 * k, 5.4 * k, 1); }
+        if (e.bar) {
+          e.bar.visible = true;
+          e.bar.position.set(e.x, 5.35 + Math.sin(worldTime * 2) * 0.08, e.z);
+          e.bar.quaternion.copy(camera.quaternion);
+          const hpR2 = Math.max(0, e.hp / e.maxHp);
+          e.barFill.scale.x = Math.max(0.001, hpR2);
+          e.barFill.material.color.setHex(hpR2 > 0.55 ? 0xff3b30 : hpR2 > 0.25 ? 0xff2020 : 0xff1010);
         }
       } else {
         // 小狐狸 / 狐王 / 新怪：左右摇摆跑动；dart 悬浮盘旋；coral 跳跃抬升
@@ -6778,17 +7169,17 @@
 
   // ---------- 合成台 ----------
   function canAfford(r) {
-    return P.matBerry >= r.cost.berry && P.matHerb >= r.cost.herb && P.matOre >= r.cost.ore;
+    return P.matBerry >= r.cost.berry && P.matHerb >= r.cost.herb && P.matOre >= r.cost.ore && P.matWood >= (r.cost.wood || 0);
   }
   function costText(r) {
     const parts = [];
     const mk = (n, need, label) => { if (need > 0) parts.push(`${label} ${n}/${need}${n < need ? ' <span class="no">缺</span>' : ''}`); };
-    mk(P.matBerry, r.cost.berry, '浆果'); mk(P.matHerb, r.cost.herb, '草药'); mk(P.matOre, r.cost.ore, '矿石');
+    mk(P.matBerry, r.cost.berry, '浆果'); mk(P.matHerb, r.cost.herb, '草药'); mk(P.matOre, r.cost.ore, '矿石'); mk(P.matWood, r.cost.wood || 0, '木材');
     return parts.join(' · ');
   }
   function renderCraft() {
     craftMatsEl.innerHTML =
-      `<span>浆果<b>${P.matBerry}</b></span><span>草药<b>${P.matHerb}</b></span><span>矿石<b>${P.matOre}</b></span>`;
+      `<span>浆果<b>${P.matBerry}</b></span><span>草药<b>${P.matHerb}</b></span><span>矿石<b>${P.matOre}</b></span><span>木材<b>${P.matWood}</b></span>`;
     craftCardsEl.innerHTML = CRAFT_RECIPES.map((r, i) => {
       const owned = !!P.equipped[r.id], afford = canAfford(r);
       const cls = 'card' + (owned ? ' crafted' : (afford ? '' : ' cant'));
@@ -6817,8 +7208,8 @@
     const r = CRAFT_RECIPES[i]; if (!r) return;
     if (P.equipped[r.id]) { toast('这件装备已经做过了', true); return; }
     if (!canAfford(r)) { toast('材料不够', true); SFX.die(); return; }
-    P.matBerry -= r.cost.berry; P.matHerb -= r.cost.herb; P.matOre -= r.cost.ore;
-    P.mats = P.matBerry + P.matHerb + P.matOre;
+    P.matBerry -= r.cost.berry; P.matHerb -= r.cost.herb; P.matOre -= r.cost.ore; P.matWood -= (r.cost.wood || 0);
+    P.mats = P.matBerry + P.matHerb + P.matOre + P.matWood;
     P.equipped[r.id] = true;
     r.apply();
     SFX.win();
@@ -6867,7 +7258,7 @@
     if (n <= 0) return;
     if (P.hunger >= HUNGER_MAX - 0.5) { toast('已经很饱了，吃不下', true); SFX.die(); return; }
     P[it.key] = n - 1;
-    P.mats = P.matBerry + P.matHerb + P.matOre;
+    P.mats = P.matBerry + P.matHerb + P.matOre + P.matWood;
     P.hunger = Math.min(HUNGER_MAX, P.hunger + it.eat);
     toast(`吃下${it.name} · 饱食 +${it.eat}`);
     SFX.select();
@@ -6943,10 +7334,11 @@
     if (isFrogLevel() && playerRoot.userData.mixer) {
       const atk = P.atkAnim > 0.42;
       const swim = P.swimT > 0.35;
-      const clip = atk ? 'palm_fist' : (swim ? 'walk' : (ml > 0.5 ? 'run' : (ml > 0.12 ? 'walk' : 'idle')));
+      const picking = P.pickT > 0;
+      const clip = (atk || picking) ? 'palm_fist' : (swim ? 'walk' : (ml > 0.5 ? 'run' : (ml > 0.12 ? 'walk' : 'idle')));
       playFrogClip(clip, atk ? 0.06 : 0.16, false);
       const act = playerRoot.userData.actions && playerRoot.userData.actions[clip];
-      if (act) act.timeScale = swim ? 0.55 : (atk ? 1.65 : 1);
+      if (act) act.timeScale = swim ? 0.55 : (atk ? 1.65 : (P.pickT > 0 ? 1.15 : 1));
       playerRoot.userData.mixer.update(dt);
     }
     // 下水动作：身体半浸水中、前倾划水、左右摇摆；平 A：前扑抬臂挥击
@@ -6958,6 +7350,14 @@
       playerRoot.rotation.z += Math.sin(swPhase) * 0.13 * sw;
       if (legL) { legL.rotation.x = 0.55 * sw + Math.sin(swPhase * 2) * 0.45 * sw; legR.rotation.x = 0.55 * sw - Math.sin(swPhase * 2) * 0.45 * sw; }
       if (armL) { armL.rotation.x = -0.9 * sw + Math.sin(swPhase) * 0.55 * sw; armR.rotation.x = -0.9 * sw - Math.sin(swPhase) * 0.55 * sw; }
+    }
+    if ((P.pickT || 0) > 0) {
+      // v1.43 采摘动作：蹲身前倾探臂（砍树/凿矿复用平 A 挥击动作）
+      const pk = Math.sin(clamp(P.pickT / 0.5, 0, 1) * Math.PI);
+      playerRoot.position.y -= 0.16 * pk;
+      playerRoot.rotation.x += 0.3 * pk;
+      if (armL) armL.rotation.x -= 1.05 * pk;
+      if (armR) armR.rotation.x -= 1.05 * pk;
     }
     const atkAnim = P.atkAnim || 0;
     if (atkAnim > 0) {
@@ -7057,6 +7457,12 @@
       legL.rotation.x = -0.3; legR.rotation.x = -0.3;
       armL.rotation.x = 0.5 + k2 * 0.3; armR.rotation.x = 0.5 + k2 * 0.3;
       armL.rotation.z = azL - 0.42; armR.rotation.z = azR + 0.42;
+    }
+    if ((P.pickT || 0) > 0 && !rolling) {
+      const pk = Math.sin(clamp(P.pickT / 0.5, 0, 1) * Math.PI);
+      playerRoot.position.y -= 0.16 * pk;
+      playerRoot.rotation.x += 0.3 * pk;
+      armL.rotation.x -= 1.05 * pk; armR.rotation.x -= 1.05 * pk;
     }
     if ((P.atkAnim || 0) > 0 && !rolling) {
       const w = Math.sin(P.atkAnim * Math.PI);
@@ -7320,7 +7726,8 @@
     P.x = 0; P.z = 0; P.yaw = 0.5; P.hp = S.maxHp; P.hurtCd = 0; P.fireT = 0.25;
     P.walkPhase = 0; P.moveBlend = 0; P.kick = 0; P.dustT = 0;
     P.xp = 0; P.level = 1; P.xpNext = 5; P.pendingLv = 0; P.bladePhase = 0; P.mats = 0;
-    P.hunger = HUNGER_MAX; P.matBerry = 0; P.matHerb = 0; P.matOre = 0; P.matMeat = 0; P.equipped = {};
+    P.hunger = HUNGER_MAX; P.matBerry = 0; P.matHerb = 0; P.matOre = 0; P.matWood = 0; P.matMeat = 0; P.equipped = {};
+    P.pickT = 0; P.pickRes = null; P.burnT = 0;
     peaceTimer = 0; nightTimer = 0;
     P.lookX = 0; P.lookY = 0; P.blinkT = 0; P.blinkNext = 2.5;
     P.y = 0; P.vy = 0; P.jumpsUsed = 0; P.jumpPressAt = -9; P.landK = 0;
@@ -7357,6 +7764,8 @@
     for (let i = 0; i < waves.length; i++) { waves[i].active = false; waves[i].mesh.visible = false; }
     for (let i = 0; i < gems.length; i++) { gems[i].active = false; gems[i].mesh.visible = false; }
     for (let i = 0; i < resources.length; i++) { resources[i].active = false; resources[i].mesh.visible = false; }
+    for (let i = 0; i < harvestDrops.length; i++) { harvestDrops[i].active = false; harvestDrops[i].mesh.visible = false; }
+    for (let i = 0; i < bolts.length; i++) { bolts[i].active = false; bolts[i].mesh.visible = false; bolts[i].bolt.visible = false; bolts[i].warn.visible = false; }
     for (let i = 0; i < foods.length; i++) { foods[i].active = false; foods[i].mesh.visible = false; }
     for (let i = 0; i < equipmentPicks.length; i++) { equipmentPicks[i].active = false; equipmentPicks[i].mesh.visible = false; equipmentPicks[i].recipeId = null; }
     for (let i = 0; i < parts.length; i++) { parts[i].life = 0; parts[i].mesh.visible = false; }
@@ -7414,6 +7823,7 @@
     releaseFocus();
     setState('playing');
     for (let i = 0; i < 2; i++) spawnEnemy('calf', 9);
+    toast('砍树凿矿：对树木 / 岩石平 A；浆果丛走近自动采摘', false);
     last = performance.now();
   }
 
@@ -7484,6 +7894,9 @@
     if (state === 'menu' || state === 'loading') return;
     const hpW = Math.round(clamp(P.hp / S.maxHp, 0, 1) * 1000) / 10;
     if (hpW !== hudCache.hp) { hpFill.style.width = hpW + '%'; hudCache.hp = hpW; }
+    // v1.43：紫雷持续受伤 → 血条紫色闪电微震
+    const burning = level === 2 && P.burnT > 0;
+    if (burning !== hudCache.burn) { hpBar.classList.toggle('burning', burning); hudCache.burn = burning; }
     const hpT = `${Math.ceil(P.hp)} / ${S.maxHp}`;
     if (hpT !== hudCache.hpT) { hpText.textContent = hpT; hudCache.hpT = hpT; }
     const tT = fmt(Math.floor(elapsed));
@@ -8426,13 +8839,16 @@
     get l2Count() { return level2Group ? level2Group.children.length : 0; },
     get enemies() { return enemies; }, get projs() { return projs; }, get gems() { return gems; },
     get resources() { return resources; }, get mats() { return P.mats; },
+    get bolts() { return bolts; }, get harvestDrops() { return harvestDrops; },
+    get matWood() { return P.matWood; }, get burnT() { return P.burnT; }, get pickT() { return P.pickT; },
+    hitNode(r) { hitHarvestNode(r); }, relocateRes(r) { relocateResource(r); },
     get hunger() { return P.hunger; }, get matBerry() { return P.matBerry; }, get matHerb() { return P.matHerb; }, get matOre() { return P.matOre; },
     get foods() { return foods; }, get waterPools() { return waterPools; }, inWater, dropFood,
     get equipped() { return P.equipped; }, get armor() { return S.armor; },
     get station() { return craftStation; },
     get recipes() { return CRAFT_RECIPES.map(r => ({ id: r.id, name: r.name, tag: r.tag, cost: r.cost, owned: !!P.equipped[r.id], afford: canAfford(r) })); },
     craft: craftRecipe, openCraft, closeCraft,
-    get bag() { return { berry: P.matBerry, herb: P.matHerb, ore: P.matOre, meat: P.matMeat | 0 }; },
+    get bag() { return { berry: P.matBerry, herb: P.matHerb, ore: P.matOre, wood: P.matWood, meat: P.matMeat | 0 }; },
     get viewR() { return playerViewRadius(); },
     openBag, closeBag, eatBag: eatBagItem,
     get isNight() { return isNightNow(); },
