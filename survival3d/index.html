@@ -33,6 +33,7 @@
   }
   *{box-sizing:border-box}
   html,body{height:100%;margin:0}
+  @supports (height:100dvh){ html,body{height:100dvh} }   /* v1.44 iOS：动态视口高度修正 */
   html{overscroll-behavior:none}
   body{
     position:fixed;inset:0;overflow:hidden;
@@ -319,7 +320,7 @@
   /* ---------- 合成按钮（第二关工作台） ---------- */
   .craft-btn{
     width:64px;height:64px;border-radius:50%;padding:0;cursor:pointer;
-    display:none;flex-direction:column;align-items:center;justify-content:center;gap:1px;
+    display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1px;
     color:#2b1c00;font-weight:800;font-size:12px;letter-spacing:1px;
     background:radial-gradient(circle at 35% 28%, #ffe9c9, #e0a45f 62%, #a96f2e);
     border:2px solid rgba(255,255,255,.6);
@@ -327,6 +328,7 @@
     touch-action:none;-webkit-user-select:none;user-select:none;overflow:hidden;transition:transform .1s ease,filter .15s ease;
   }
   .craft-btn:active{transform:scale(.92)}
+  .craft-btn[hidden]{display:none}   /* v1.44 修复：v1.43 起 display:none 无覆盖，合成/射击按钮从未显示 */
   .craft-btn svg{width:22px;height:22px;display:block}
   .craft-btn.off{filter:saturate(.4) brightness(.72)}
 
@@ -634,6 +636,10 @@
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14.7 6.3a4 4 0 0 0-5.4 5.4L3 18l3 3 6.3-6.3a4 4 0 0 0 5.4-5.4l-2.6 2.6-2.4-2.4 2.6-2.6z"/></svg>
       <span>合成</span>
     </button>
+    <button class="craft-btn" id="shootBtn" type="button" aria-label="自动射击：开（点击切换）" title="自动射击：开 / 关" hidden>
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 19c6.2-.6 12.4-6.8 13-13"/><path d="M4.2 13.2 10.8 19.8"/><path d="M3 21l2.5-2.5"/><path d="M13.5 10.5 18 6"/></svg>
+      <span>射击</span>
+    </button>
   </div>
   <div class="toast" id="toast"></div>
   <div class="overlay hidden" id="overlay"></div>
@@ -706,7 +712,7 @@
   const BEST_KEY = 'survival3d-best-v1';
   const MUTE_KEY = 'survival3d-mute';
   const MODEL_KEY = 'survival3d-model-v1';
-  const GAME_VER = 'v1.43';          // 发布新版本时改这里：菜单会显示，旧缓存页面也会自动检测更新
+  const GAME_VER = 'v1.44';          // 发布新版本时改这里：菜单会显示，旧缓存页面也会自动检测更新
 
   // 跳跃手感
   const GRAVITY = 26;            // 重力加速度
@@ -861,13 +867,18 @@
     { id: 'xp', name: '学者之心', tag: '成长', max: 3, desc: '获得经验 +20%', apply() { S.xpMul += 0.2; } }
   ];
 
+  const ARROW_YIELD = 20;           // v1.44 一次制箭数量（声明在配方表前避免 TDZ）
   // MC 式合成台：采集材料（浆果/草药/矿石）→ 合成一件固定装备，每件只可做一次
   const CRAFT_RECIPES = [
     { id: 'vest',   name: '皮甲背心', tag: '生存', icon: '🛡️', desc: '生命上限 +30，并立即回复 30 生命', cost: { berry: 6, herb: 0, ore: 0 }, apply() { equipHpBonus += 30; S.maxHp += 30; heal(30); } },
     { id: 'charm',  name: '草药护符', tag: '生存', icon: '🌿', desc: '每秒回复生命 +1.0',            cost: { berry: 0, herb: 5, ore: 0 }, apply() { S.regen += 1.0; } },
     { id: 'axe',    name: '石战斧',   tag: '攻击', icon: '🪓', desc: '所有攻击伤害 +25%',          cost: { berry: 0, herb: 0, ore: 6 }, apply() { equipDmgMul *= 1.25; S.dmg *= 1.25; } },
     { id: 'shield', name: '藤木圆盾', tag: '生存', icon: '🪵', desc: '受到伤害减免 15%',          cost: { berry: 0, herb: 0, ore: 4, wood: 3 }, apply() { S.armor = Math.min(0.5, S.armor + 0.15); } },
-    { id: 'boots',  name: '浆果皮靴', tag: '成长', icon: '👢', desc: '移动速度 +10%',            cost: { berry: 4, herb: 2, ore: 0 }, apply() { S.speed *= 1.10; } }
+    { id: 'boots',  name: '浆果皮靴', tag: '成长', icon: '👢', desc: '移动速度 +10%',            cost: { berry: 4, herb: 2, ore: 0 }, apply() { S.speed *= 1.10; } },
+    { id: 'bow',    name: '猎弓',     tag: '攻击', icon: '🏹', desc: '木头弯成的猎弓。装备后自动放箭远程射击（右下角可开关），消耗箭矢', cost: { berry: 0, herb: 0, ore: 0, wood: 5 }, apply() {} },
+    { id: 'arrow',  name: '箭矢',     tag: '攻击', icon: '🎯', desc: '羽毛加木材捆成一捆箭，猎弓的弹药（可重复制作）', cost: { berry: 0, herb: 0, ore: 0, wood: 3, feather: 3 }, repeat: true, outN: ARROW_YIELD },
+    { id: 'ssword', name: '石剑',     tag: '攻击', icon: '🗡️', desc: '所有攻击伤害 +20%',            cost: { berry: 0, herb: 0, ore: 3, wood: 2 }, apply() { equipDmgMul *= 1.2; S.dmg *= 1.2; } },
+    { id: 'sarmor', name: '石甲',     tag: '生存', icon: '🪨', desc: '受到伤害减免 12%',            cost: { berry: 0, herb: 0, ore: 5, wood: 0 }, apply() { S.armor = Math.min(0.7, S.armor + 0.12); } }
   ];
   const CRAFT_RADIUS = 2.4;   // 走近合成台的交互半径
   // 第二关背包物品：采集材料 + 生肉（可食用）；数量字段直接引用 P.matBerry/matHerb/matOre/matMeat
@@ -875,7 +886,8 @@
     { id: 'berry', name: '浆果', icon: '🍓', key: 'matBerry', eat: BERRY_FOOD, desc: `野地摘来的浆果。可食用：饱食 +${BERRY_FOOD}；也是合成材料。` },
     { id: 'herb',  name: '草药', icon: '🌿', key: 'matHerb', desc: '晒干后可入药的草叶。合成材料（草药护符 / 藤木圆盾 / 浆果皮靴）。' },
     { id: 'ore',   name: '矿石', icon: '🪨', key: 'matOre', desc: '沉甸甸的原矿。合成材料（皮甲背心 / 石战斧 / 藤木圆盾）。' },
-    { id: 'meat',  name: '生肉', icon: '🍖', key: 'matMeat', eat: MEAT_FOOD, desc: `猎获的家禽生肉。可食用：饱食 +${MEAT_FOOD}。` }
+    { id: 'meat',  name: '生肉', icon: '🍖', key: 'matMeat', eat: MEAT_FOOD, desc: `猎获的家禽生肉。可食用：饱食 +${MEAT_FOOD}。` },
+    { id: 'feather', name: '羽毛', icon: '🪶', key: 'matFeather', desc: '禽类身上的羽毛。制箭材料（羽毛×3 + 木材×3 → 箭矢×20）。' }
   ];
   // 第二关怪物索敌（主动攻击）范围：仅当玩家进入范围，怪物才会主动攻击；
   // 实际生效值再由 playerViewRadius()（当前镜头可见的地面半径）封顶，保证攻击范围不大于玩家视野。
@@ -898,6 +910,21 @@
   const BUSH_REGROW = 30;           // 浆果采完后果簇再生时长（秒）
   const NODE_RESPAWN = 42;          // 树木/矿岩采空后易地重生时长（秒）
   const WOOD_YIELD = 2, ORE_YIELD = 2, BERRY_YIELD = 3;  // 单棵树/矿岩/果丛的收获数量
+  // v1.44 弓箭 / 精英专属装备品阶
+  const ARROW_RANGE = 10.5;         // 自动射击索敌范围（与第一关一致）
+  const GEAR_PICK_MAX = 3;          // 精英装备掉落池大小（三种各一）
+  const GEAR_TIERS = [
+    { name: '普通', color: '#c9d2e8', mul: 1.0 },    // 64.5%
+    { name: '精良', color: '#5eb0ff', mul: 1.3 },    // 30%
+    { name: '史诗', color: '#b26bff', mul: 2.0 },    // 5%
+    { name: '传说', color: '#ff9a3d', mul: 4.0 }     // 0.5%
+  ];
+  function rollGearTier() { const r = Math.random(); return r < 0.005 ? 4 : (r < 0.055 ? 3 : (r < 0.355 ? 2 : 1)); }
+  const ELITE_GEARS = [
+    { id: 'staff',  name: '瑶瑶的法杖', from: 'elite_deer',  icon: '🪄', desc: '粉色精英掉落。装备后自动发射法球（无需弹药），法球伤害随品阶提升', atk: 0, def: 0 },
+    { id: 'scarf',  name: '朵朵的围巾', from: 'elite_coral', icon: '🧣', desc: '蓝色精英掉落。攻击力与防御力同时提升', atk: 0.15, def: 0.10 },
+    { id: 'helmet', name: '扎啤的头盔', from: 'final_boss',  icon: '⛑️', desc: '紫色Boss掉落。防御提升比围巾高，攻击提升比围巾低', atk: 0.09, def: 0.16 }
+  ];
   // v1.41 滑雪（第二关雪山）：踏上雪坡后推动方向键即切入滑行——下坡加速、方向键转向、空格起跳、反向推键刹车
   const SKI_MIN_H = 0.35;        // 山体积雪高度阈值（高于此视为雪坡）
   const SKI_SLOPE_G = 8.8;       // 下坡重力加速度（乘以坡度）
@@ -949,6 +976,7 @@
   const toastEl = $('toast');
   const overlay = $('overlay'), cardsOverlay = $('cardsOverlay'), cardsEl = $('cards');
   const craftOverlay = $('craftOverlay'), craftCardsEl = $('craftCards'), craftMatsEl = $('craftMats'), craftBtn = $('craftBtn'), craftClose = $('craftClose');
+  const shootBtn = $('shootBtn');   // v1.44 自动射击开关
   const bagBtn = $('bagBtn'), bagOverlay = $('bagOverlay'), bagGrid = $('bagGrid'), bagEquip = $('bagEquip'), bagStatus = $('bagStatus'), bagClose = $('bagClose');
   const rotateHint = $('rotateHint'), rotateDismiss = $('rotateDismiss');
   const loadingEl = $('loading'), loadText = $('loadText'), retryBtn = $('retryBtn');
@@ -965,6 +993,8 @@
   const GEO = {}, MAT = {};
   const enemies = [], projs = [], gems = [], parts = [], blades = [], obstacles = [], fadeObjs = [], shocks = [], pickups = [], boyBlades = [], sonicRings = [], enemyOrbs = [], waves = [], resources = [], foods = [], equipmentPicks = [];
   const bolts = [], harvestDrops = [];   // v1.43：紫雷池 / 砍树凿矿收获物掉落池
+  const gearPicks = [], worldChops = []; // v1.44：精英装备掉落池 / 世界装饰树石砍伐节点
+  let autoShootOn = true;                // v1.44：自动射击开关（装备猎弓/法杖后生效）
   const skiTrails = [];   // v1.41 雪痕池（雪山滑行留下的雪板印，随时间淡出）
   const waterPools = [];   // 第二关可涉水水塘：{ x, z, r }，供家禽就近下水、玩家入水减速判定
   const craftStation = { x: 0, z: 0, active: false };  // 第二关合成台位置与可见性
@@ -1031,7 +1061,7 @@
     dustT: 0, xp: 0, level: 1, xpNext: 5, pendingLv: 0, bladePhase: 0, lookX: 0, lookY: 0,
     blinkT: 0, blinkNext: 2.5, y: 0, vy: 0, jumpsUsed: 0, jumpPressAt: -9, landK: 0,
     rollT: 0, rollCd: 0, rollDX: 0, rollDZ: 0, rollFxT: 0, mats: 0,
-    hunger: HUNGER_MAX, matBerry: 0, matHerb: 0, matOre: 0, matWood: 0, matMeat: 0, equipped: {},
+    hunger: HUNGER_MAX, matBerry: 0, matHerb: 0, matOre: 0, matWood: 0, matMeat: 0, matFeather: 0, matArrow: 0, gear: {}, equipped: {},
     atkT: 0, dashT: 0, dashDX: 0, dashDZ: 0, dashHits: null,
     pickT: 0, pickRes: null, burnT: 0   // v1.43：采摘动作计时/目标 与 紫雷持续扣血计时
   };
@@ -2077,6 +2107,7 @@
 
     // 弹幕 / 能量宝石 / 光刃
     GEO.projCore = sphere(0.14, 8, 6);
+    GEO.arrow = new THREE.ConeGeometry(0.07, 0.46, 6);   // v1.44 箭矢弹体
     GEO.energy = {
       small: makeCrystalGeo(0.155, 0.40, 0xeaffff, 0x67e6ff, 0x2a86ff, 0x1546c4),
       mid:   makeCrystalGeo(0.175, 0.44, 0xf8f0ff, 0xc59bff, 0x7a50ff, 0x3f22b0),
@@ -2189,6 +2220,43 @@
       g.add(core, gl); g.visible = false; scene.add(g);
       foods.push({ active: false, mesh: g, core, glow: gl, x: 0, z: 0, vx: 0, vz: 0, vt: 0, phase: Math.random() * 6.28, life: FOOD_LIFE });
     }
+    // v1.44 精英装备三款建模：法杖（杖身+法球+环绕环） / 围巾（双层线圈+垂带） / 头盔（穹顶+双角+护鼻）
+    function buildStaffModel() {
+      const g = new THREE.Group();
+      const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.06, 0.95, 7), lam(0x6b4a33));
+      shaft.rotation.z = 0.12; g.add(shaft);
+      const orb = new THREE.Mesh(new THREE.OctahedronGeometry(0.14, 0), lam(0xd9a6ff));
+      orb.position.set(-0.055, 0.5, 0); g.add(orb);
+      const tor = new THREE.Mesh(new THREE.TorusGeometry(0.11, 0.02, 6, 16), lam(0xb26bff));
+      tor.position.set(-0.055, 0.5, 0); tor.rotation.x = Math.PI / 2.3; g.add(tor);
+      return g;
+    }
+    function buildScarfModel() {
+      const g = new THREE.Group();
+      const c1 = new THREE.Mesh(new THREE.TorusGeometry(0.16, 0.055, 7, 18), lam(0x6fb6ff));
+      c1.rotation.x = Math.PI / 2; c1.position.y = 0.06; g.add(c1);
+      const c2 = new THREE.Mesh(new THREE.TorusGeometry(0.16, 0.055, 7, 18), lam(0x8fc8ff));
+      c2.rotation.x = Math.PI / 2; c2.position.y = 0.16; g.add(c2);
+      const t1 = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.34, 0.03), lam(0x5aa4ee));
+      t1.position.set(0.13, -0.14, 0.03); t1.rotation.z = -0.25; g.add(t1);
+      const t2 = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.28, 0.03), lam(0x7cb9f2));
+      t2.position.set(0.22, -0.1, -0.02); t2.rotation.z = -0.5; g.add(t2);
+      return g;
+    }
+    function buildHelmetModel() {
+      const g = new THREE.Group();
+      const dome = new THREE.Mesh(new THREE.SphereGeometry(0.22, 12, 8, 0, Math.PI * 2, 0, Math.PI / 2), lam(0x9d7bff));
+      g.add(dome);
+      const brim = new THREE.Mesh(new THREE.TorusGeometry(0.2, 0.035, 6, 18), lam(0x8362e8));
+      brim.rotation.x = Math.PI / 2; brim.position.y = 0.02; g.add(brim);
+      for (let s = -1; s <= 1; s += 2) {
+        const horn = new THREE.Mesh(new THREE.ConeGeometry(0.05, 0.24, 6), lam(0xd9c9ff));
+        horn.position.set(s * 0.17, 0.16, 0); horn.rotation.z = s * -0.7; g.add(horn);
+      }
+      const nose = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.16, 0.04), lam(0xb493ff));
+      nose.position.set(0, 0.1, 0.2); g.add(nose);
+      return g;
+    }
     // 装备掉落物池：精英怪击杀直接掉落可拾取装备（宝石状核心 + 辉光 + 地面光环），拾取即生效
     const EQUIP_MAX = 6;
     for (let i = 0; i < EQUIP_MAX; i++) {
@@ -2200,6 +2268,17 @@
       ring.position.y = -0.42;
       g.add(core, gl, ring); g.visible = false; scene.add(g);
       equipmentPicks.push({ active: false, mesh: g, core, glow: gl, ring, recipeId: null, x: 0, z: 0, vx: 0, vz: 0, vt: 0, pulled: false, phase: Math.random() * 6.28 });
+    }
+    // v1.44 精英专属装备掉落池：法杖/围巾/头盔三款独立建模，品阶决定光环与地环颜色
+    for (let i = 0; i < GEAR_PICK_MAX; i++) {
+      const g = new THREE.Group();
+      const models = { staff: buildStaffModel(), scarf: buildScarfModel(), helmet: buildHelmetModel() };
+      for (const k in models) { models[k].visible = false; g.add(models[k]); }
+      const gl = glowSprite(0xffd98a, 1.35, 0.6);
+      const ring = new THREE.Mesh(GEO.pickRing, bas(0xffd98a, { transparent: true, opacity: 0.55, blending: THREE.AdditiveBlending, depthWrite: false }));
+      ring.position.y = -0.52;
+      g.add(gl); g.add(ring); g.visible = false; scene.add(g);
+      gearPicks.push({ active: false, mesh: g, models, glow: gl, ring, gearId: null, tier: 1, x: 0, z: 0, vx: 0, vz: 0, vt: 0, pulled: false, phase: Math.random() * 6.28 });
     }
     // 环绕光刃
     for (let i = 0; i < MAX_BLADES; i++) {
@@ -2293,9 +2372,9 @@
       });
     }
     // v1.43 收获物掉落池：木料 / 石块 / 浆果（三款精致建模，非圆鼓鼓球体）
-    const DROP_KINDS = ['wood', 'ore', 'berry'];
-    for (let i = 0; i < 24; i++) {
-      const kind = DROP_KINDS[i % 3];
+    const DROP_KINDS = ['wood', 'ore', 'berry', 'feather'];
+    for (let i = 0; i < 32; i++) {
+      const kind = DROP_KINDS[i % 4];
       const mesh = buildDropMesh(kind);
       mesh.visible = false; scene.add(mesh);
       harvestDrops.push({ active: false, kind, mesh, x: 0, z: 0, vx: 0, vz: 0, vt: 0, phase: Math.random() * 6.28 });
@@ -4635,6 +4714,42 @@
     }
   }
 
+  // v1.44 第二关远程射击：猎弓箭矢（消耗弹药）/ 瑶瑶的法杖法球（按品阶加伤）
+  function fireFrogRanged(target, kind) {
+    const dx = target.x - P.x, dz = target.z - P.z, len = Math.hypot(dx, dz) || 1;
+    const vx = dx / len, vz = dz / len;
+    const pr = acquireProj(); if (!pr) return;
+    const crit = Math.random() < S.crit;
+    const tierMul = kind === 'staff' ? GEAR_TIERS[(P.gear.staff || 1) - 1].mul : 1;
+    pr.active = true; pr.kind = kind; pr.t = 0; pr.returning = false; pr.rspd = 0; pr.snack = -1;
+    pr.x = P.x + vx * 0.7; pr.z = P.z + vz * 0.7; pr.y = 1.0;
+    const sp = kind === 'staff' ? 13.5 : 16.5;
+    pr.vx = vx * sp; pr.vz = vz * sp;
+    pr.life = 1.5; pr.pierce = 0; pr.size = 1;
+    pr.dmg = S.dmg * (kind === 'staff' ? 0.95 * tierMul : 1.15) * (crit ? S.critMul : 1); pr.crit = crit;
+    pr.hit.length = 0;
+    pr.mesh.visible = true;
+    pr.mesh.scale.setScalar(1);
+    if (kind === 'arrow') {
+      pr.core.geometry = GEO.arrow; pr.core.material = MAT.vcol;
+      pr.core.scale.setScalar(1);
+      pr.core.rotation.order = 'YXZ';
+      pr.core.rotation.set(Math.PI / 2, Math.atan2(vx, vz), 0);
+      pr.glow.material.color.setHex(crit ? 0xfff3c4 : 0xe8d5a8);
+      pr.glow.material.opacity = 0.5;
+      P.matArrow = Math.max(0, (P.matArrow | 0) - 1);
+    } else {
+      pr.core.geometry = GEO.projCore; pr.core.material = MAT.projCore;
+      pr.core.scale.setScalar(1.55);
+      pr.core.rotation.order = 'XYZ';
+      pr.core.rotation.set(0, 0, 0);
+      pr.glow.material.color.setHex(crit ? 0xffe9ff : 0xc77dff);
+      pr.glow.material.opacity = 0.68;
+    }
+    pr.mesh.position.set(pr.x, pr.y, pr.z);
+    SFX.shoot();
+  }
+
   function findTarget(range) {
     let best = null, bd = range * range;
     for (let i = 0; i < enemies.length; i++) {
@@ -4690,7 +4805,8 @@
         pr.glow.scale.set(1.1, 1.1, 1);
       } else {
         pr.core.geometry = GEO.projCore; pr.core.material = MAT.projCore;
-        pr.core.rotation.set(0, 0, 0);
+        pr.core.rotation.order = 'XYZ'; pr.core.rotation.set(0, 0, 0);
+        pr.core.scale.setScalar(1);
         pr.glow.material.color.setHex(crit ? 0xfff1b0 : 0xffb23d);
         pr.glow.material.opacity = 0.9;
         pr.glow.scale.set(1.25, 1.25, 1);
@@ -4743,14 +4859,14 @@
           if (d < 0.9) { killProj(p); continue; }
         }
         p.life -= dt;
-        if (p.life <= 0 || p.x * p.x + p.z * p.z > 34 * 34) { killProj(p); continue; }
+        if (p.life <= 0 || p.x * p.x + p.z * p.z > (level === 2 ? (arenaR + 8) * (arenaR + 8) : 34 * 34)) { killProj(p); continue; }
         p.mesh.position.set(p.x, terrainH(p.x, p.z) + p.y + Math.sin(p.t * 12) * 0.06, p.z);
         p.core.rotation.y += dt * (p.returning ? 27 : 20);
         p.core.rotation.z = 0.18 + Math.sin(p.t * 10) * 0.22;
         p.core.rotation.x = Math.sin(p.t * 7) * 0.12;
       } else {
         p.x += p.vx * dt; p.z += p.vz * dt; p.life -= dt;
-        if (p.life <= 0 || p.x * p.x + p.z * p.z > 34 * 34) { killProj(p); continue; }
+        if (p.life <= 0 || p.x * p.x + p.z * p.z > (level === 2 ? (arenaR + 8) * (arenaR + 8) : 34 * 34)) { killProj(p); continue; }
         p.mesh.position.set(p.x, terrainH(p.x, p.z) + p.y + Math.sin(p.life * 26) * 0.05, p.z);
         if (p.kind === 'snack') {
           p.core.rotation.x += dt * 3.0; p.core.rotation.y += dt * 4.4; p.core.rotation.z += dt * 1.2;
@@ -4778,7 +4894,7 @@
           p.pierce--;
         } else {
           hitEnemy(e, p.dmg, p.crit, p.vx, p.vz);
-          spawnBurst(p.x, 0.95, p.z, p.crit ? '#fff6c2' : '#ffd166', p.crit ? 5 : 3, 3.2, 0.26, 0.34);
+          spawnBurst(p.x, 0.95, p.z, p.crit ? '#fff6c2' : (p.kind === 'staff' ? '#d9a6ff' : (p.kind === 'arrow' ? '#e8d5a8' : '#ffd166')), p.crit ? 5 : 3, 3.2, 0.26, 0.34);
           p.pierce--;
           if (p.pierce < 0) { killProj(p); break; }
         }
@@ -4839,18 +4955,27 @@
       hits++;
       spawnBurst(e.x, 0.9, e.z, crit ? '#fff6c2' : '#bff0c9', crit ? 5 : 3, 2.8, 0.24, 0.34);
     }
-    // v1.43 砍树 / 凿矿：平 A 命中面朝方向最近的树木或矿岩
+    // v1.43/v1.44 砍树 / 凿矿：平 A 命中面朝方向最近的树木或矿岩（采集节点 + 世界装饰树石均可）
     if (level === 2) {
-      let bestNode = null, bestD = Infinity;
+      let bestNode = null, bestD = Infinity, bestWorld = false;
       for (const r of resources) {
         if (!r.active || (r.kind !== 2 && r.kind !== 3)) continue;
         const dx = r.x - P.x, dz = r.z - P.z, d = Math.hypot(dx, dz);
         if (d > FROG_MELEE_R + 1.1) continue;
         const fw = (Math.sin(P.yaw) * dx + Math.cos(P.yaw) * dz) / (d || 1);
         if (fw < 0.45) continue;
-        if (d < bestD) { bestD = d; bestNode = r; }
+        if (d < bestD) { bestD = d; bestNode = r; bestWorld = false; }
       }
-      if (bestNode) hitHarvestNode(bestNode);
+      for (const w of worldChops) {
+        if (w.respawnT > 0) continue;
+        const dx = w.x - P.x, dz = w.z - P.z, d = Math.hypot(dx, dz);
+        if (d > FROG_MELEE_R + 1.35) continue;
+        const fw = (Math.sin(P.yaw) * dx + Math.cos(P.yaw) * dz) / (d || 1);
+        if (fw < 0.45) continue;
+        const dEff = d - (w.kind === 3 ? 0.55 : 0.4);
+        if (dEff < bestD) { bestD = dEff; bestNode = w; bestWorld = true; }
+      }
+      if (bestNode) { if (bestWorld) hitWorldChop(bestNode); else hitHarvestNode(bestNode); }
     }
     if (hits) camShake = Math.max(camShake, 0.12);
     SFX.slash();
@@ -5261,6 +5386,16 @@
       const shard = new THREE.Mesh(new THREE.TetrahedronGeometry(0.085, 0), lam(0xbfe8ff));
       shard.position.set(0.1, 0.09, 0.03); shard.rotation.set(0.5, 1.2, 0.3);
       g.add(body); g.add(shard);
+    } else if (kind === 'feather') {
+      // v1.44 羽毛建模：弯月羽片 + 羽轴 + 根部绒毛（非球体）
+      const vane = new THREE.Mesh(new THREE.ConeGeometry(0.11, 0.5, 4), lam(0xf2f6ff));
+      vane.scale.set(1.0, 1.0, 0.32);
+      vane.rotation.z = Math.PI / 2 - 0.5;
+      const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.032, 0.56, 5), lam(0xd9c9a8));
+      shaft.rotation.z = Math.PI / 2 - 0.5; shaft.position.set(0.05, 0.03, 0.02);
+      const down = new THREE.Mesh(new THREE.ConeGeometry(0.06, 0.16, 4), lam(0xe8edff));
+      down.scale.set(1, 1, 0.4); down.rotation.z = -0.4; down.position.set(-0.2, -0.1, 0);
+      g.add(vane); g.add(shaft); g.add(down);
     } else {
       const bGeo = new THREE.SphereGeometry(0.058, 10, 8), bMat = lam(0xe8463c);
       const spots = [[0, 0.05, 0], [0.07, 0.02, 0.03], [-0.06, 0.04, 0.04], [0.02, 0.08, -0.04]];
@@ -5305,7 +5440,7 @@
     r.active = false; r.mesh.visible = false;
     r.respawnT = 38 + Math.random() * 14;   // 草药易地重生
     P.matHerb++;
-    P.mats = P.matBerry + P.matHerb + P.matOre + P.matWood;
+    P.mats = P.matBerry + P.matHerb + P.matOre + P.matWood + P.matFeather;
     gainXp(RES_XP);
     spawnBurst(r.x, terrainH(r.x, r.z) + 0.7, r.z, '#8fe87a', 8, 2.6, 0.3, 0.45);
   }
@@ -5315,7 +5450,7 @@
     if (r.mesh.userData.berries) r.mesh.userData.berries.visible = false;
     r.respawnT = BUSH_REGROW;
     P.matBerry += BERRY_YIELD;
-    P.mats = P.matBerry + P.matHerb + P.matOre + P.matWood;
+    P.mats = P.matBerry + P.matHerb + P.matOre + P.matWood + P.matFeather;
     gainXp(RES_XP);
     spawnBurst(r.x, terrainH(r.x, r.z) + 0.6, r.z, '#ff7a6b', 10, 2.8, 0.32, 0.46);
     SFX.select();
@@ -5339,7 +5474,7 @@
   }
   function spawnHarvestDrops(kind, x, z, n) {
     for (let i = 0; i < n; i++) {
-      const d = harvestDrops.find(q => !q.active);
+      const d = harvestDrops.find(q => !q.active && q.kind === kind);
       if (!d) break;
       d.active = true; d.kind = kind;
       const a = Math.random() * 6.28, sp = 1.2 + Math.random() * 1.4;
@@ -5354,9 +5489,10 @@
     d.active = false; d.mesh.visible = false;
     if (d.kind === 'wood') P.matWood++;
     else if (d.kind === 'ore') P.matOre++;
+    else if (d.kind === 'feather') P.matFeather++;
     else P.matBerry++;
-    P.mats = P.matBerry + P.matHerb + P.matOre + P.matWood;
-    const col = d.kind === 'wood' ? '#d8b078' : (d.kind === 'ore' ? '#c2c8d8' : '#ff7a6b');
+    P.mats = P.matBerry + P.matHerb + P.matOre + P.matWood + P.matFeather;
+    const col = d.kind === 'wood' ? '#d8b078' : (d.kind === 'ore' ? '#c2c8d8' : (d.kind === 'feather' ? '#eef2ff' : '#ff7a6b'));
     spawnBurst(d.x, terrainH(d.x, d.z) + 0.5, d.z, col, 7, 2.2, 0.28, 0.4);
     SFX.select();
   }
@@ -5378,6 +5514,41 @@
       }
     }
   }
+  // v1.44 世界装饰树石砍伐：map2 实例化树石登记为节点（平 A 砍倒=隐藏实例，稍后原地重生）
+  function initWorldChops() {
+    worldChops.length = 0;
+    if (!(window.MAP2 && MAP2.chopProps)) return;
+    const lim = (arenaR - 4) * (arenaR - 4);
+    for (const p of MAP2.chopProps()) {
+      if (p.x * p.x + p.z * p.z > lim) continue;
+      if (inWater(p.x, p.z)) continue;
+      worldChops.push({ id: p.id, kind: p.kind === 'tree' ? 3 : 2, x: p.x, z: p.z, s: p.s || 1, hp: TREE_HP, maxHp: TREE_HP, respawnT: 0 });
+    }
+  }
+  function updateWorldChops(dt) {
+    if (level !== 2) return;
+    for (const w of worldChops) {
+      if (w.respawnT <= 0) continue;
+      w.respawnT -= dt;
+      if (w.respawnT <= 0 && window.MAP2 && MAP2.setChopVisible) MAP2.setChopVisible(w.id, true);
+    }
+  }
+  function hitWorldChop(w) {
+    w.hp--;
+    const hy = terrainH(w.x, w.z) + (w.kind === 3 ? 1.0 * w.s : 0.5 * w.s);
+    spawnBurst(w.x, hy, w.z, w.kind === 3 ? '#a8754b' : '#cfd4e0', 7, 2.6, 0.28, 0.45);
+    SFX.slash();
+    if (w.hp <= 0) {
+      w.hp = w.maxHp;
+      w.respawnT = NODE_RESPAWN;
+      if (window.MAP2 && MAP2.setChopVisible) MAP2.setChopVisible(w.id, false);
+      spawnBurst(w.x, hy, w.z, w.kind === 3 ? '#7fbf6a' : '#b9c2d8', 16, 4.0, 0.45, 0.7);
+      spawnHarvestDrops(w.kind === 3 ? 'wood' : 'ore', w.x, w.z, 2 + (w.s > 1.15 ? 1 : 0));
+      gainXp(RES_XP);
+      camShake = Math.max(camShake, 0.18);
+    }
+  }
+
   // v1.43 紫雷：召唤一轮随机落雷 → 红色预警圈 → 落雷结算（直击 30 + 刷新持续扣血）
   function castBoltVolley(e) {
     for (let i = 0; i < BOLT_COUNT; i++) {
@@ -5558,6 +5729,68 @@
     }
   }
 
+  // v1.44 精英专属装备：击杀对应精英按品阶掉落（每局每件一次；已拥有则回退普通掉落）
+  function dropEliteGear(e) {
+    const g = ELITE_GEARS.find(x => x.from === e.kind);
+    if (!g || P.gear[g.id]) return false;
+    const slot = gearPicks.find(q => !q.active);
+    if (!slot) return false;
+    const tier = rollGearTier(), t = GEAR_TIERS[tier - 1];
+    slot.active = true; slot.gearId = g.id; slot.tier = tier; slot.pulled = false;
+    slot.x = e.x; slot.z = e.z;
+    const a = Math.random() * 6.28, sp = 1.1 + Math.random() * 1.4;
+    slot.vx = Math.cos(a) * sp; slot.vz = Math.sin(a) * sp; slot.vt = 0.32;
+    slot.phase = Math.random() * 6.28;
+    slot.ring.material.color.setStyle(t.color);
+    slot.glow.material.color.setStyle(t.color);
+    for (const k in slot.models) slot.models[k].visible = (k === g.id);
+    slot.mesh.position.set(e.x, 0.75, e.z);
+    slot.mesh.visible = true;
+    toast(`精英掉落：<span style="color:${t.color};font-weight:700">[${t.name}] ${g.name}</span>`, false, true);
+    return true;
+  }
+  function collectGearPick(q) {
+    q.active = false; q.mesh.visible = false;
+    const g = ELITE_GEARS.find(x => x.id === q.gearId);
+    if (!g || P.gear[g.id]) return;
+    const tier = q.tier, t = GEAR_TIERS[tier - 1];
+    P.gear[g.id] = tier;
+    if (g.def > 0) S.armor = Math.min(0.75, S.armor + g.def * t.mul);
+    if (g.atk > 0) { S.dmg *= (1 + g.atk * t.mul); equipDmgMul *= (1 + g.atk * t.mul); }
+    toast(`已装备 <span style="color:${t.color};font-weight:700">${t.name} · ${g.name}</span>`, true, true);
+    spawnBurst(q.x, terrainH(q.x, q.z) + 0.8, q.z, '#ffe08a', 12, 3.4, 0.36, 0.55);
+    SFX.win();
+  }
+  function updateGearPicks(dt) {
+    if (level !== 2) return;
+    const pr = S.pickup;
+    for (const q of gearPicks) {
+      if (!q.active) continue;
+      q.phase += dt;
+      if (q.vt > 0) {
+        q.vt -= dt;
+        q.x += q.vx * dt; q.z += q.vz * dt;
+        q.vx *= Math.max(0, 1 - 4 * dt); q.vz *= Math.max(0, 1 - 4 * dt);
+      }
+      let dx = P.x - q.x, dz = P.z - q.z, d = Math.hypot(dx, dz) || 0.001;
+      if (q.vt <= 0 && (d < pr || q.pulled)) {
+        q.pulled = true;
+        const step = Math.min(d, 6.5 * dt);
+        q.x += dx / d * step; q.z += dz / d * step;
+      }
+      q.mesh.position.set(q.x, terrainH(q.x, q.z) + 0.62 + Math.sin(q.phase * 3) * 0.09, q.z);
+      q.mesh.rotation.y += dt * 2.2;
+      q.glow.material.opacity = 0.62 + Math.sin(q.phase * 4) * 0.08;
+      dx = P.x - q.x; dz = P.z - q.z; d = Math.hypot(dx, dz);
+      if (d < 0.66) collectGearPick(q);
+    }
+  }
+  function tierStatText(g, tier) {
+    const t = GEAR_TIERS[tier - 1];
+    if (g.id === 'staff') return `自动发射法球 · 法球伤害 ×${t.mul.toFixed(1)}`;
+    return `攻击 +${Math.round(g.atk * t.mul * 100)}% · 受伤减免 +${Math.round(g.def * t.mul * 100)}%`;
+  }
+
   function updateFoods(dt) {
     for (const f of foods) {
       if (!f.active) continue;
@@ -5635,7 +5868,7 @@
       heal(12);
       spawnBurst(e.x, 1.3, e.z, '#ff86c0', 16, 5.5, 0.62, 0.95);
       spawnBurst(e.x, 1.3, e.z, '#ffe08a', 10, 4.2, 0.62, 0.75);
-      if (!dropEquipment(e.x, e.z)) {
+      if (!(level === 2 && dropEliteGear(e)) && !dropEquipment(e.x, e.z)) {
         // 装备已全部拥有：回退掉中宝石作为经验
         for (let i = 0; i < 5; i++) {
           const a = i / 5 * Math.PI * 2;
@@ -5655,6 +5888,7 @@
         const a = i / 12 * Math.PI * 2;
         dropGem(e.x + Math.sin(a) * 1.6, e.z + Math.cos(a) * 1.6, 3, true);
       }
+      dropEliteGear(e);   // v1.44：紫雷头盔掉落（已拥有则跳过）
       toast('击败雪域霸主！回复 30 生命', true);
       SFX.stopLaugh();
       SFX.elite();
@@ -5678,7 +5912,7 @@
       const y = e.kind === 'bat' ? 0.7 : e.r * 0.9 + 0.3;
       const fowl = e.kind === 'chicken' || e.kind === 'duck';
       spawnBurst(e.x, y, e.z, fowl ? '#ff9a8a' : (e.kind === 'bat' ? '#ffb3d1' : (e.kind === 'brute' ? '#ffb07a' : '#ffe08a')), 6, 3.2, 0.34, 0.55);
-      if (fowl) dropFood(e.x, e.z);                 // 家禽掉生肉
+      if (fowl) { dropFood(e.x, e.z); spawnHarvestDrops('feather', e.x, e.z, 2); }   // 家禽掉生肉 + 羽毛
       else if (e.kind === 'brute') dropGem(e.x, e.z, 3, true);
       else dropGem(e.x, e.z, 1, false);
       hitSfx();
@@ -6370,10 +6604,21 @@
       }
     }
 
-    // ----- 自动攻击（第二关为 MC 式手动近战，不自动开枪；少年大招期间改为近战双刀斩击） -----
+    // ----- 自动攻击（第二关：装备猎弓/法杖后可自动远程射击，右下角按钮可开关；否则手动平 A；少年大招期间改为近战双刀斩击） -----
     if (P.fireT <= 0) {
       if (isFrogLevel()) {
-        // 小奶蛙：等待手动平 A（frogMelee），不自动远程射击
+        const staffOn = !!P.gear.staff;
+        const bowOn = !staffOn && !!P.equipped.bow && (P.matArrow | 0) > 0;
+        if (autoShootOn && (staffOn || bowOn)) {
+          const t = findTarget(ARROW_RANGE);
+          if (t) {
+            fireFrogRanged(t, staffOn ? 'staff' : 'arrow');
+            P.fireT = staffOn ? 1 / (S.fireRate * 0.72) : 1 / (S.fireRate * 0.85);
+            P.kick = 1;
+            const dx = t.x - P.x, dz = t.z - P.z, l = Math.hypot(dx, dz) || 1;
+            aimX = dx / l; aimZ = dz / l;
+          } else { P.fireT = 0.1; aimX *= 0.9; aimZ *= 0.9; }
+        }
       } else if (modelId === 'boy' && ult.active > 0) {
         meleeSlash();
         P.fireT = 1 / (S.fireRate * ULT.boy.slashRate);
@@ -6430,6 +6675,8 @@
     if (state !== 'playing') return;
 
     updateEquipmentPicks(dt);
+    updateGearPicks(dt);
+    updateWorldChops(dt);
     if (state !== 'playing') return;
 
     updateHunger(dt);
@@ -7169,25 +7416,26 @@
 
   // ---------- 合成台 ----------
   function canAfford(r) {
-    return P.matBerry >= r.cost.berry && P.matHerb >= r.cost.herb && P.matOre >= r.cost.ore && P.matWood >= (r.cost.wood || 0);
+    return P.matBerry >= r.cost.berry && P.matHerb >= r.cost.herb && P.matOre >= r.cost.ore && P.matWood >= (r.cost.wood || 0) && (P.matFeather | 0) >= (r.cost.feather || 0);
   }
   function costText(r) {
     const parts = [];
     const mk = (n, need, label) => { if (need > 0) parts.push(`${label} ${n}/${need}${n < need ? ' <span class="no">缺</span>' : ''}`); };
-    mk(P.matBerry, r.cost.berry, '浆果'); mk(P.matHerb, r.cost.herb, '草药'); mk(P.matOre, r.cost.ore, '矿石'); mk(P.matWood, r.cost.wood || 0, '木材');
+    mk(P.matBerry, r.cost.berry, '浆果'); mk(P.matHerb, r.cost.herb, '草药'); mk(P.matOre, r.cost.ore, '矿石'); mk(P.matWood, r.cost.wood || 0, '木材'); mk(P.matFeather | 0, r.cost.feather || 0, '羽毛');
     return parts.join(' · ');
   }
   function renderCraft() {
     craftMatsEl.innerHTML =
-      `<span>浆果<b>${P.matBerry}</b></span><span>草药<b>${P.matHerb}</b></span><span>矿石<b>${P.matOre}</b></span><span>木材<b>${P.matWood}</b></span>`;
+      `<span>浆果<b>${P.matBerry}</b></span><span>草药<b>${P.matHerb}</b></span><span>矿石<b>${P.matOre}</b></span><span>木材<b>${P.matWood}</b></span><span>羽毛<b>${P.matFeather | 0}</b></span>`;
     craftCardsEl.innerHTML = CRAFT_RECIPES.map((r, i) => {
-      const owned = !!P.equipped[r.id], afford = canAfford(r);
+      const owned = !r.repeat && !!P.equipped[r.id], afford = canAfford(r);
       const cls = 'card' + (owned ? ' crafted' : (afford ? '' : ' cant'));
       const dis = (owned || !afford) ? 'disabled' : '';
+      const go = owned ? '已拥有' : (r.repeat ? `制作 ×${r.outN}` : '制作');
       return `<button class="${cls}" type="button" data-i="${i}" data-tag="${r.tag}" ${dis}>` +
         `<span class="c-icon">${r.icon}</span>` +
         `<span class="c-main"><span class="cname">${r.name}</span><span class="cdesc">${r.desc}</span><span class="craft-cost">${costText(r)}</span></span>` +
-        `<span class="c-go">${owned ? '已拥有' : '制作'}</span></button>`;
+        `<span class="c-go">${go}</span></button>`;
     }).join('');
   }
   function openCraft() {
@@ -7206,15 +7454,28 @@
   }
   function craftRecipe(i) {
     const r = CRAFT_RECIPES[i]; if (!r) return;
-    if (P.equipped[r.id]) { toast('这件装备已经做过了', true); return; }
+    if (!r.repeat && P.equipped[r.id]) { toast('这件装备已经做过了', true); return; }
     if (!canAfford(r)) { toast('材料不够', true); SFX.die(); return; }
-    P.matBerry -= r.cost.berry; P.matHerb -= r.cost.herb; P.matOre -= r.cost.ore; P.matWood -= (r.cost.wood || 0);
-    P.mats = P.matBerry + P.matHerb + P.matOre + P.matWood;
-    P.equipped[r.id] = true;
-    r.apply();
-    SFX.win();
-    toast(`合成成功 · ${r.name}`);
+    P.matBerry -= r.cost.berry; P.matHerb -= r.cost.herb; P.matOre -= r.cost.ore; P.matWood -= (r.cost.wood || 0); P.matFeather = (P.matFeather | 0) - (r.cost.feather || 0);
+    P.mats = P.matBerry + P.matHerb + P.matOre + P.matWood + P.matFeather;
+    if (r.repeat) {
+      P.matArrow = Math.min(999, (P.matArrow | 0) + r.outN);
+      SFX.win();
+      toast(`制得箭矢 ×${r.outN}（现共 ${P.matArrow | 0} 支）`);
+    } else {
+      P.equipped[r.id] = true;
+      r.apply();
+      SFX.win();
+      toast(`合成成功 · ${r.name}`);
+    }
     renderCraft();
+  }
+  // v1.44 自动射击开关按钮：装备猎弓/法杖后出现在右下角，可切换开/关
+  function updateShootBtn() {
+    if (!shootBtn) return;
+    const can = level === 2 && (P.gear.staff || P.equipped.bow);
+    shootBtn.hidden = !can || state !== 'playing';
+    shootBtn.classList.toggle('off', !autoShootOn);
   }
 
   // ---------- 背包（第二关） ----------
@@ -7231,6 +7492,11 @@
       const own = !!P.equipped[r.id];
       return `<div class="bag-item${own ? ' own' : ' lock'}"><span class="bi-ico">${r.icon}</span>` +
         `<span class="bi-main"><span class="bi-name">${r.name}<b>${own ? '已装备' : '未获得'}</b></span><span class="bi-desc">${r.desc}</span></span></div>`;
+    }).join('') + ELITE_GEARS.map(g => {
+      const tier = P.gear[g.id] || 0, t = tier ? GEAR_TIERS[tier - 1] : null;
+      const nm = t ? `<span style="color:${t.color};font-weight:700">[${t.name}] ${g.name}</span>` : `${g.name}<b>未获得</b>`;
+      return `<div class="bag-item${tier ? ' own' : ' lock'}"><span class="bi-ico">${g.icon}</span>` +
+        `<span class="bi-main"><span class="bi-name">${nm}</span><span class="bi-desc">${tier ? tierStatText(g, tier) : g.desc}</span></span></div>`;
     }).join('');
   }
   function openBag() {
@@ -7258,7 +7524,7 @@
     if (n <= 0) return;
     if (P.hunger >= HUNGER_MAX - 0.5) { toast('已经很饱了，吃不下', true); SFX.die(); return; }
     P[it.key] = n - 1;
-    P.mats = P.matBerry + P.matHerb + P.matOre + P.matWood;
+    P.mats = P.matBerry + P.matHerb + P.matOre + P.matWood + P.matFeather;
     P.hunger = Math.min(HUNGER_MAX, P.hunger + it.eat);
     toast(`吃下${it.name} · 饱食 +${it.eat}`);
     SFX.select();
@@ -7590,8 +7856,8 @@
     if (show && !was) setTimeout(() => { try { rotateDismiss.focus({ preventScroll: true }); } catch (e) {} }, 30);
   }
 
-  function toast(msg, danger) {
-    toastEl.textContent = msg;
+  function toast(msg, danger, allowHtml) {
+    if (allowHtml) toastEl.innerHTML = msg; else toastEl.textContent = msg;
     toastEl.className = 'toast show' + (danger ? ' danger' : '');
     clearTimeout(toastTimer);
     toastTimer = setTimeout(() => { toastEl.className = 'toast' + (danger ? ' danger' : ''); }, 1700);
@@ -7726,7 +7992,9 @@
     P.x = 0; P.z = 0; P.yaw = 0.5; P.hp = S.maxHp; P.hurtCd = 0; P.fireT = 0.25;
     P.walkPhase = 0; P.moveBlend = 0; P.kick = 0; P.dustT = 0;
     P.xp = 0; P.level = 1; P.xpNext = 5; P.pendingLv = 0; P.bladePhase = 0; P.mats = 0;
-    P.hunger = HUNGER_MAX; P.matBerry = 0; P.matHerb = 0; P.matOre = 0; P.matWood = 0; P.matMeat = 0; P.equipped = {};
+    P.hunger = HUNGER_MAX; P.matBerry = 0; P.matHerb = 0; P.matOre = 0; P.matWood = 0; P.matMeat = 0; P.matFeather = 0; P.matArrow = 0; P.gear = {}; P.equipped = {};
+    autoShootOn = true;
+    for (let i = 0; i < gearPicks.length; i++) { gearPicks[i].active = false; gearPicks[i].mesh.visible = false; }
     P.pickT = 0; P.pickRes = null; P.burnT = 0;
     peaceTimer = 0; nightTimer = 0;
     P.lookX = 0; P.lookY = 0; P.blinkT = 0; P.blinkNext = 2.5;
@@ -7817,13 +8085,14 @@
     resetRun();
     applyBodyScale();
     scatterResources();
+    initWorldChops();
     loadEliteModels();   // 第二关精英怪 GLB 后台懒加载（首屏/第一关不下载）
     loadFinalBossGlbTemplate();   // v1.41 最终 Boss GLB（入夜后苏醒，提前后台备好）
     overlay.classList.add('hidden');
     releaseFocus();
     setState('playing');
     for (let i = 0; i < 2; i++) spawnEnemy('calf', 9);
-    toast('砍树凿矿：对树木 / 岩石平 A；浆果丛走近自动采摘', false);
+    toast('砍树凿矿：对树木 / 岩石平 A；浆果丛走近自动采摘；禽类掉落羽毛可制箭', false);
     last = performance.now();
   }
 
@@ -7860,6 +8129,7 @@
       buildLevel2Deco();
       applyBodyScale();
       scatterResources();
+      initWorldChops();
       setState('playing');
       for (let i = 0; i < 2; i++) spawnEnemy('calf', 9);
       toast('倒下了……在起点重生', true);
@@ -7923,6 +8193,7 @@
       craftBtn.classList.toggle('off', !near);
       craftBtn.disabled = !near;
     } else { craftBtn.hidden = true; }
+    updateShootBtn();
     const bagShow = level === 2 && (state === 'playing' || state === 'bag');
     if (bagShow !== hudCache.bagShow) { bagBtn.hidden = !bagShow; hudCache.bagShow = bagShow; }
     const hungryWarn = level === 2 && P.hunger < 35;
@@ -8000,11 +8271,15 @@
   function tryFullscreenLandscape() {
     if (!IS_TOUCH || IS_STANDALONE) return;
     const el = document.documentElement;
-    // iPhone Safari 不提供 requestFullscreen，也无法隐藏地址栏；只有安卓 Chrome/Edge 等支持 Fullscreen API
-    if (!el.requestFullscreen) return;
+    // iPhone Safari 不提供 requestFullscreen，也无法隐藏地址栏；iPad 可用 webkit 前缀；iOS 引导加主屏
+    const fs = el.requestFullscreen || el.webkitRequestFullscreen;
+    if (!fs) {
+      if (IS_IOS) toast('iPhone 网页内无法全屏：Safari 分享 → 添加到主屏幕，从桌面图标进入即全屏', true);
+      return;
+    }
     try {
       let p = null;
-      if (!document.fullscreenElement) p = el.requestFullscreen({ navigationUI: 'hide' });
+      if (!document.fullscreenElement && !document.webkitFullscreenElement) p = fs.call(el, { navigationUI: 'hide' });
       if (p && p.then) {
         p.then(() => {
           try { if (screen.orientation && screen.orientation.lock) { const q = screen.orientation.lock('landscape'); if (q && q.catch) q.catch(() => {}); } } catch (e) {}
@@ -8061,6 +8336,7 @@
       pickCard(+c.dataset.i);
     });
     craftBtn.addEventListener('click', (e) => { e.preventDefault(); openCraft(); craftBtn.blur(); });
+    shootBtn.addEventListener('click', (e) => { e.preventDefault(); autoShootOn = !autoShootOn; updateShootBtn(); SFX.select(); toast(autoShootOn ? '自动射击：开' : '自动射击：关'); shootBtn.blur(); });
     craftClose.addEventListener('click', () => closeCraft());
     bagBtn.addEventListener('click', (e) => { e.preventDefault(); openBag(); bagBtn.blur(); });
     bagClose.addEventListener('click', () => closeBag());
@@ -8841,6 +9117,7 @@
     get resources() { return resources; }, get mats() { return P.mats; },
     get bolts() { return bolts; }, get harvestDrops() { return harvestDrops; },
     get matWood() { return P.matWood; }, get burnT() { return P.burnT; }, get pickT() { return P.pickT; },
+    get matFeather() { return P.matFeather | 0; }, get matArrow() { return P.matArrow | 0; }, get gear() { return P.gear; }, get gearPicks() { return gearPicks; }, get worldChops() { return worldChops; }, get autoShoot() { return autoShootOn; }, toggleShoot() { autoShootOn = !autoShootOn; return autoShootOn; }, fireRanged(t, k) { fireFrogRanged(t, k || 'arrow'); }, rollTier: rollGearTier, killE(e) { killEnemy(e); }, dropGear(e) { return dropEliteGear(e); }, collectGear(q) { collectGearPick(q); },
     hitNode(r) { hitHarvestNode(r); }, relocateRes(r) { relocateResource(r); },
     get hunger() { return P.hunger; }, get matBerry() { return P.matBerry; }, get matHerb() { return P.matHerb; }, get matOre() { return P.matOre; },
     get foods() { return foods; }, get waterPools() { return waterPools; }, inWater, dropFood,
@@ -8848,7 +9125,7 @@
     get station() { return craftStation; },
     get recipes() { return CRAFT_RECIPES.map(r => ({ id: r.id, name: r.name, tag: r.tag, cost: r.cost, owned: !!P.equipped[r.id], afford: canAfford(r) })); },
     craft: craftRecipe, openCraft, closeCraft,
-    get bag() { return { berry: P.matBerry, herb: P.matHerb, ore: P.matOre, wood: P.matWood, meat: P.matMeat | 0 }; },
+    get bag() { return { berry: P.matBerry, herb: P.matHerb, ore: P.matOre, wood: P.matWood, meat: P.matMeat | 0, feather: P.matFeather | 0, arrow: P.matArrow | 0 }; },
     get viewR() { return playerViewRadius(); },
     openBag, closeBag, eatBag: eatBagItem,
     get isNight() { return isNightNow(); },
