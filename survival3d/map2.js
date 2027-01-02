@@ -776,6 +776,60 @@
   }
   function rndR(a, b) { return a + RND() * (b - a); }
 
+  /* ======================================================================
+   *  v1.44 可砍伐登记表：实例化树石登记为可逐实例隐藏的节点（供 index.html 砍伐）
+   * ====================================================================== */
+  var CHOP_MESH = {}, CHOPS = [], CHOP_BUILT = false, _chopT = null, _cm4 = null;
+  var CHOP_TREE_PARTS = ['cSnowLow', 'cSnowMid', 'cSnowTop', 'cGreenLow', 'cGreenMid', 'cGreenTop', 'bLeaf1', 'bLeaf2', 'bPink1', 'bPink2', 'bJungle1', 'bJungle2', 'bJungle3'];
+  function buildChopRegistry() {
+    if (CHOP_BUILT) return;
+    CHOP_BUILT = true;
+    var id = 0;
+    var trunks = L['trunk'] || [];
+    for (var i = 0; i < trunks.length; i++) {
+      CHOPS.push({ id: id++, kind: 'tree', x: trunks[i].x, z: trunks[i].z, s: Math.max(trunks[i].sx || 1, trunks[i].sz || 1), parts: [{ name: 'trunk', idx: i, saved: null }], rr: 2.0 * (trunks[i].sx || 1) });
+    }
+    var ROCKS = ['rockA', 'rockB', 'rockSnow', 'rockDark'];
+    for (var rn = 0; rn < ROCKS.length; rn++) {
+      var rl = L[ROCKS[rn]] || [];
+      for (var j = 0; j < rl.length; j++) {
+        CHOPS.push({ id: id++, kind: 'rock', x: rl[j].x, z: rl[j].z, s: Math.max(rl[j].sx || 1, rl[j].sz || 1), parts: [{ name: ROCKS[rn], idx: j, saved: null }], rr: 0 });
+      }
+    }
+    for (var pi = 0; pi < CHOP_TREE_PARTS.length; pi++) {
+      var pl = L[CHOP_TREE_PARTS[pi]] || [];
+      for (var k = 0; k < pl.length; k++) {
+        var best = null, bd = 1e9;
+        for (var t = 0; t < CHOPS.length; t++) {
+          if (CHOPS[t].kind !== 'tree') continue;
+          var dx = pl[k].x - CHOPS[t].x, dz = pl[k].z - CHOPS[t].z, d = dx * dx + dz * dz;
+          if (d < bd) { bd = d; best = CHOPS[t]; }
+        }
+        if (best && bd <= best.rr * best.rr) best.parts.push({ name: CHOP_TREE_PARTS[pi], idx: k, saved: null });
+      }
+    }
+  }
+  function setChopVisible(id, vis) {
+    if (!_chopT) return;
+    buildChopRegistry();
+    var c = CHOPS[id]; if (!c) return;
+    var touched = {};
+    for (var i = 0; i < c.parts.length; i++) {
+      var p = c.parts[i], mesh = CHOP_MESH[p.name];
+      if (!mesh) continue;
+      if (!vis) {
+        if (!p.saved) { p.saved = new _chopT.Matrix4(); mesh.getMatrixAt(p.idx, p.saved); }
+        _cm4.makeScale(0.0001, 0.0001, 0.0001);
+        _cm4.setPosition(0, -999, 0);
+        mesh.setMatrixAt(p.idx, _cm4);
+      } else if (p.saved) {
+        mesh.setMatrixAt(p.idx, p.saved);
+      }
+      touched[p.name] = mesh;
+    }
+    for (var nm in touched) touched[nm].instanceMatrix.needsUpdate = true;
+  }
+
   function nearWater(x, z, m) {
     streamQuery(x, z);
     if (_sd - _sw < m) return true;
@@ -1376,9 +1430,12 @@
       if (!L[name] || !L[name].length) continue;
       var sp = SPEC[name];
       if (!sp.geo) continue;
-      makeInstances(T, parent, sp.geo, sp.mat, L[name], sp.cast);
+      var inst = makeInstances(T, parent, sp.geo, sp.mat, L[name], sp.cast);
+      if (inst) CHOP_MESH[name] = inst;
       made++;
     }
+    _chopT = T; _cm4 = new T.Matrix4();   // v1.44：树石砍伐隐藏用
+    buildChopRegistry();
 
     // ---- 篝火火焰 + 光晕 + 灯柱光球 ----
     var fl1 = new T.Mesh(ownGeo(new T.ConeGeometry(0.24, 0.72, 6)), ownMat(new T.MeshBasicMaterial({ color: 0xff9a3c, transparent: true, opacity: 0.92, depthWrite: false })));
@@ -2165,6 +2222,8 @@
     isWater: isWater,
     isBlocked: isBlocked,
     biomeAt: biomeAt,
+    chopProps: function () { if (!READY) return []; buildChopRegistry(); var out = []; for (var i = 0; i < CHOPS.length; i++) out.push({ id: CHOPS[i].id, kind: CHOPS[i].kind, x: CHOPS[i].x, z: CHOPS[i].z, s: CHOPS[i].s }); return out; },
+    setChopVisible: setChopVisible,
     get debug() {
       return {
         tier: HIGH ? 'high' : 'low', touch: TOUCH,
