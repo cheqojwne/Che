@@ -712,7 +712,7 @@
   const BEST_KEY = 'survival3d-best-v1';
   const MUTE_KEY = 'survival3d-mute';
   const MODEL_KEY = 'survival3d-model-v1';
-  const GAME_VER = 'v1.44';          // 发布新版本时改这里：菜单会显示，旧缓存页面也会自动检测更新
+  const GAME_VER = 'v1.45';          // 发布新版本时改这里：菜单会显示，旧缓存页面也会自动检测更新
 
   // 跳跃手感
   const GRAVITY = 26;            // 重力加速度
@@ -1065,6 +1065,55 @@
     atkT: 0, dashT: 0, dashDX: 0, dashDZ: 0, dashHits: null,
     pickT: 0, pickRes: null, burnT: 0   // v1.43：采摘动作计时/目标 与 紫雷持续扣血计时
   };
+  // ======================================================================
+  //  v1.45 死亡装备不掉落：已获得的装备（合成装备 + 精英专属装备及品阶）
+  //  死亡 / 重开 / 刷新页面 / 再次打开都不会丢失，并自动重放其属性加成
+  // ======================================================================
+  const GEAR_SAVE_KEY = 's3d.gear.v1';   // localStorage 键：已拥有的装备与品阶
+  function loadPersistentGear() {
+    try {
+      const raw = localStorage.getItem(GEAR_SAVE_KEY);
+      if (!raw) return;
+      const o = JSON.parse(raw);
+      if (!o || typeof o !== 'object') return;
+      if (o.gear && typeof o.gear === 'object') {
+        for (const g of ELITE_GEARS) {
+          const t = o.gear[g.id] | 0;
+          if (t >= 1 && t <= GEAR_TIERS.length) P.gear[g.id] = t;
+        }
+      }
+      if (o.equipped && typeof o.equipped === 'object') {
+        for (const r of CRAFT_RECIPES) {
+          if (!r.repeat && o.equipped[r.id]) P.equipped[r.id] = true;
+        }
+      }
+    } catch (e) {}
+  }
+  function savePersistentGear() {
+    try { localStorage.setItem(GEAR_SAVE_KEY, JSON.stringify({ gear: P.gear, equipped: P.equipped })); } catch (e) {}
+  }
+  // 把已拥有的装备加成重新套到新一局（resetRun 重置 S 之后调用，与首次获得时数值一致、不叠加）
+  function reapplyPersistentGear() {
+    for (const r of CRAFT_RECIPES) {
+      if (r.repeat || !P.equipped[r.id]) continue;
+      if (r.id === 'vest') { equipHpBonus += 30; S.maxHp += 30; }
+      else if (r.id === 'charm') { S.regen += 1.0; }
+      else if (r.id === 'axe') { equipDmgMul *= 1.25; S.dmg *= 1.25; }
+      else if (r.id === 'shield') { S.armor = Math.min(0.5, S.armor + 0.15); }
+      else if (r.id === 'boots') { S.speed *= 1.10; }
+      else if (r.id === 'ssword') { equipDmgMul *= 1.2; S.dmg *= 1.2; }
+      else if (r.id === 'sarmor') { S.armor = Math.min(0.7, S.armor + 0.12); }
+      // bow：无属性加成（自动射击能力由 P.equipped.bow 读取）
+    }
+    for (const g of ELITE_GEARS) {
+      const tier = P.gear[g.id] | 0;
+      if (!tier) continue;
+      const t = GEAR_TIERS[tier - 1];
+      if (g.def > 0) S.armor = Math.min(0.75, S.armor + g.def * t.mul);
+      if (g.atk > 0) { S.dmg *= (1 + g.atk * t.mul); equipDmgMul *= (1 + g.atk * t.mul); }
+    }
+  }
+  loadPersistentGear();
   const ult = { cd: 0, cdMax: 0, active: 0, spin: 0, slam: null };   // 大招状态：冷却 / 少年双刀剩余秒数 / 少女砸地俯冲
   const keys = Object.create(null);
   const joy = { id: null, ox: 0, oy: 0, x: 0, y: 0 };
@@ -5698,6 +5747,7 @@
     if (r && !P.equipped[r.id]) {
       P.equipped[r.id] = true;
       r.apply();
+      savePersistentGear();
       toast(`获得装备 · ${r.name}`, true);
       spawnBurst(q.x, terrainH(q.x, q.z) + 0.7, q.z, '#ffe08a', 10, 3.0, 0.35, 0.5);
       SFX.select();
@@ -5757,6 +5807,7 @@
     P.gear[g.id] = tier;
     if (g.def > 0) S.armor = Math.min(0.75, S.armor + g.def * t.mul);
     if (g.atk > 0) { S.dmg *= (1 + g.atk * t.mul); equipDmgMul *= (1 + g.atk * t.mul); }
+    savePersistentGear();
     toast(`已装备 <span style="color:${t.color};font-weight:700">${t.name} · ${g.name}</span>`, true, true);
     spawnBurst(q.x, terrainH(q.x, q.z) + 0.8, q.z, '#ffe08a', 12, 3.4, 0.36, 0.55);
     SFX.win();
@@ -7465,6 +7516,7 @@
     } else {
       P.equipped[r.id] = true;
       r.apply();
+      savePersistentGear();
       SFX.win();
       toast(`合成成功 · ${r.name}`);
     }
@@ -7972,6 +8024,7 @@
         </div>
         ${isBest ? '<span class="newbest">新纪录！</span>' : ''}
         <div class="best">${best ? (best.won ? `最佳：通关 ${fmt(best.time)} · 击杀 ${best.kills || 0}` : `最佳：存活 ${fmt(best.time)} · 击杀 ${best.kills || 0}`) : ''}</div>
+        <div class="best">装备不掉落：已获得的装备与品阶会在下一局继续生效</div>
         <div class="btn-row">
           ${won && level === 1 ? '<button class="btn" type="button" data-act="level2">进入第二关 · 重生为奶蛙</button>' : ''}
           <button class="btn${won && level === 1 ? ' ghost' : ''}" type="button" data-act="restart">再来一局</button>
@@ -7989,10 +8042,11 @@
     S = Object.assign({}, BASE_S);
     taken = {};
     equipHpBonus = 0; equipDmgMul = 1;
+    reapplyPersistentGear();   // v1.45：死亡装备不掉落——每局重置数值后把已拥有装备的加成重新套上
     P.x = 0; P.z = 0; P.yaw = 0.5; P.hp = S.maxHp; P.hurtCd = 0; P.fireT = 0.25;
     P.walkPhase = 0; P.moveBlend = 0; P.kick = 0; P.dustT = 0;
     P.xp = 0; P.level = 1; P.xpNext = 5; P.pendingLv = 0; P.bladePhase = 0; P.mats = 0;
-    P.hunger = HUNGER_MAX; P.matBerry = 0; P.matHerb = 0; P.matOre = 0; P.matWood = 0; P.matMeat = 0; P.matFeather = 0; P.matArrow = 0; P.gear = {}; P.equipped = {};
+    P.hunger = HUNGER_MAX; P.matBerry = 0; P.matHerb = 0; P.matOre = 0; P.matWood = 0; P.matMeat = 0; P.matFeather = 0; P.matArrow = 0;   // v1.45：P.gear / P.equipped 不再清空（死亡装备不掉落，跨局保留）
     autoShootOn = true;
     for (let i = 0; i < gearPicks.length; i++) { gearPicks[i].active = false; gearPicks[i].mesh.visible = false; }
     P.pickT = 0; P.pickRes = null; P.burnT = 0;
@@ -8132,7 +8186,7 @@
       initWorldChops();
       setState('playing');
       for (let i = 0; i < 2; i++) spawnEnemy('calf', 9);
-      toast('倒下了……在起点重生', true);
+      toast('倒下了……在起点重生（装备已保留）', true);
       last = performance.now();
       return;
     }
